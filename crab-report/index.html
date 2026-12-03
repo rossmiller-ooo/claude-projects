@@ -539,7 +539,11 @@ const dayLong=(ms,now)=>{const f=fmtDay(ms,now),d=fmtDate(ms);return f==="Today"
 const fmtDate=ms=>{const d=new Date(ms);return DOW[d.getUTCDay()]+" "+MON[d.getUTCMonth()]+" "+d.getUTCDate()};
 
 /* ============================== SEASON ============================== */
+const stateOf=site=>site.lat>=46.24?"Washington":site.lat>=42?"Oregon":"California";
+const STATE_RULES={Washington:"https://wdfw.wa.gov/fishing/shellfishing-regulations/crab",Oregon:"https://myodfw.com/crabbing-clamming"};
 function seasonInfo(site,ms){
+  // Oregon and Washington set their own seasons and open days, which this app doesn't know: never mark those closed
+  if(stateOf(site)!=="California")return{open:true,other:stateOf(site),north:true,closes:"",nextOpen:ms};
   const d=new Date(ms),y=d.getUTCFullYear();
   const opener=yr=>{const f=new Date(Date.UTC(yr,10,1));return Date.UTC(yr,10,1+((6-f.getUTCDay()+7)%7))};
   const north=site.lat>=RULES.lineLat;
@@ -559,7 +563,7 @@ function fetchJSON(url,ms,opts){return new Promise((res,rej)=>{
   const tm=setTimeout(()=>{if(ac)ac.abort();rej(new Error("timeout"))},ms);
   fetch(url,Object.assign(ac?{signal:ac.signal}:{},opts||{})).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(d=>{clearTimeout(tm);res(d)},e=>{clearTimeout(tm);rej(e)})})}
 function nearestStation(lat,lon){let b=STATIONS[0],bd=1e9;for(const s of STATIONS){const d=Math.hypot(s.lat-lat,(s.lon-lon)*.78);if(d<bd){bd=d;b=s}}return b.id}
-const hasData=s=>!!(DATA.wx[s.id]&&DATA.sea[s.id]);
+const hasData=s=>!!(DATA.wx[s.id]&&DATA.sea[s.id]&&(!s.strictTide||DATA.tide[s.station]));
 function ingest(sites,wx,sea){
   const arr=x=>Array.isArray(x)?x:[x];
   arr(wx).forEach((w,i)=>{const s=sites[i];if(!s||!w.hourly)return;const m=new Map(),h=w.hourly;
@@ -585,9 +589,21 @@ async function loadDaily(force){
   DATA.daily=j.generated;
 }
 /* spots Rob adds himself: fetched live, cached for 12 hours */
-async function loadCustom(sites){
-  if(!sites.length)return;
-  sites.forEach(s=>{s.station=s.station||nearestStation(s.lat,s.lon)});
+let westP=null;
+/* every NOAA tide-prediction station in California, Oregon and Washington: [id, lat, lon, name] */
+function westStations(){return westP||(westP=fetchJSON("data/tide-stations-west.json",15000).catch(e=>{westP=null;throw e}))}
+async function stationNear(lat,lon){const list=await westStations();let best=null,bd=1e9;
+  for(const x of list){const d=111*Math.hypot(x[1]-lat,(x[2]-lon)*Math.cos(lat*Math.PI/180));if(d<bd){bd=d;best=x}}
+  return{id:best[0],name:best[3],km:bd}}
+async function loadTideLive(st){
+  if(DATA.tide[st])return;
+  const day=ymd(pacNow()-24*H),key="c.k4.tide."+st,c=store.get(key,null);let j=c&&c.day===day?c.d:null;
+  if(!j){try{j=await fetchJSON("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&application=robs_crab_report&begin_date="+day+"&range=312&datum=MLLW&station="+st+"&time_zone=lst_ldt&units=english&interval=hilo&format=json",15000);
+      if(!j.predictions)throw new Error("no tides");store.set(key,{day,d:j})}
+    catch(e){if(c&&c.d&&c.d.predictions)j=c.d;else throw e}}
+  DATA.tide[st]=j.predictions.map(p=>({t:parseT(p.t),v:+p.v,hi:p.type==="H"}));
+}
+async function loadCustomWx(sites){
   const key="c.k4."+sites.map(s=>s.id+"@"+s.lat+","+s.lon).join("|"),c=store.get(key,null);
   if(c&&Date.now()-c.at<12*H){ingest(sites,c.wx,c.sea);return}
   const lat=sites.map(s=>s.lat).join(","),lon=sites.map(s=>s.lon).join(","),tz="&timezone=America%2FLos_Angeles";
@@ -596,6 +612,12 @@ async function loadCustom(sites){
       fetchJSON("https://marine-api.open-meteo.com/v1/marine?latitude="+lat+"&longitude="+lon+"&hourly=wave_height,wave_period,wave_direction,sea_surface_temperature&length_unit=imperial&forecast_days=11&past_days=1"+tz,15000)]);
     store.set(key,{at:Date.now(),wx,sea});ingest(sites,wx,sea)}
   catch(e){if(c){ingest(sites,c.wx,c.sea);return}throw e}
+}
+async function loadCustom(sites){
+  if(!sites.length)return;
+  sites.forEach(s=>{s.station=s.station||nearestStation(s.lat,s.lon)});
+  const need=[...new Set(sites.filter(s=>!DATA.tide[s.station]).map(s=>s.station))];
+  await Promise.all([loadCustomWx(sites),...need.map(loadTideLive)]);
 }
 async function loadAlerts(site){
   if(DATA.alerts[site.id])return DATA.alerts[site.id];
@@ -607,7 +629,7 @@ async function loadAlerts(site){
 
 /* ============================== TIDE MATH ============================== */
 function tideAt(site,t){
-  const e=DATA.tide[site.station]||DATA.tide[FALLBACK_STATION];if(!e)return null;
+  const e=DATA.tide[site.station]||(site.strictTide?null:DATA.tide[FALLBACK_STATION]);if(!e)return null;
   let i=-1;for(let k=0;k<e.length-1;k++)if(e[k].t<=t&&t<e[k+1].t){i=k;break}
   if(i<0)return null;
   const a=e[i],b=e[i+1],ph=(t-a.t)/(b.t-a.t),dur=(b.t-a.t)/H;
@@ -823,6 +845,7 @@ function renderAlerts(site,c){
   if(c.flags.includes("surf"))add("bad","wave","Dangerous surf","Stay off jetties and wet sand. Never turn your back on the ocean.");
   if(c.flags.includes("sneaker"))add("bad","wave","Sneaker wave risk","Long-period swell ("+Math.round(c.s.per)+" s). Waves can surge far up the beach without warning.");
   if(c.flags.includes("bigsea"))add("bad","wave","Big seas outside",Math.round(c.wave)+" ft swell on the open coast. Stay off jetty rocks and well back from the water's edge.");
+  if(c.season.other)add("fair","warn","Outside California","This spot is in "+c.season.other+". Its crab season, open days, size and catch limits are set by "+c.season.other+" and are not checked by this app. <a target=\"_blank\" rel=\"noopener\" href=\""+STATE_RULES[c.season.other]+"\">"+c.season.other+" crab rules</a>");
   if(c.flags.includes("wind"))add("bad","wind","Very strong wind","Gusting near "+Math.round(nz(c.w.gust,c.w.wind))+" mph. Hard to cast or tend gear safely.");
   const local=out.slice(),key=site.id+"|"+c.t;renderAlerts.key=key;
   const show=nws=>{const sev=a=>a.lvl==="bad"?0:1;hazList=local.concat(nws).sort((a,b)=>sev(a)-sev(b));
@@ -847,7 +870,7 @@ function renderWindows(site,now){
 function renderChart(site,now,sel){
   const W=720,Hh=250,L=38,R=12,T=22,B=30,base=Math.floor(now/H)*H,far=sel-base>40*H,t0=far?Math.floor(sel/H)*H-20*H:base-3*H,t1=t0+51*H;
   $("chartSpan").textContent=far?"(around "+fmtDate(sel)+")":"(next 48 hrs)";
-  const e=(DATA.tide[site.station]||DATA.tide[FALLBACK_STATION]||[]).filter(p=>p.t>=t0-8*H&&p.t<=t1+8*H);
+  const e=(DATA.tide[site.station]||(site.strictTide?null:DATA.tide[FALLBACK_STATION])||[]).filter(p=>p.t>=t0-8*H&&p.t<=t1+8*H);
   if(!e.length){$("tideChart").innerHTML="";return}
   const lo=Math.floor(Math.min(...e.map(p=>p.v),0)),hi=Math.ceil(Math.max(...e.map(p=>p.v))+.4);
   const X=t=>L+(t-t0)/(t1-t0)*(W-L-R),Y=v=>T+(hi-v)/(hi-lo)*(Hh-T-B);
@@ -885,7 +908,7 @@ function renderGear(site,c){
     hoop.push("Pull every 15 to 20 minutes, straight up and fast. By law, hoop nets must be raised at least every 2 hours.");
   }
   const bait="Bait: "+RULES.bait;
-  $("gear").innerHTML=[["Rod &amp; crab snare",sOk,snare],["Hoop nets",hOk,hoop]].map(x=>'<div><h3>'+x[0]+' <span class="pill b-'+x[1]+'">'+(x[1]==="good"?"Good pick":x[1]==="fair"?"Workable":"Skip")+'</span></h3><ul class="tips">'+x[2].map(t=>"<li>"+t+"</li>").join("")+"</ul></div>").join("")+'<div><h3>Don\'t forget</h3><ul class="tips"><li>'+bait+"</li><li>Crab gauge. Keepers are "+RULES.size+" across the shell.</li><li>Fishing license (not needed on a public pier), bucket, gloves, headlamp.</li></ul></div>";
+  $("gear").innerHTML=[["Rod &amp; crab snare",sOk,snare],["Hoop nets",hOk,hoop]].map(x=>'<div><h3>'+x[0]+' <span class="pill b-'+x[1]+'">'+(x[1]==="good"?"Good pick":x[1]==="fair"?"Workable":"Skip")+'</span></h3><ul class="tips">'+x[2].map(t=>"<li>"+t+"</li>").join("")+"</ul></div>").join("")+'<div><h3>Don\'t forget</h3><ul class="tips"><li>'+bait+"</li>"+(c.season.other?"<li>Crab gauge. Size and catch limits here are "+c.season.other+"'s, not the California ones on the Rules tab.</li><li>The license or catch card "+c.season.other+" requires, bucket, gloves, headlamp.</li>":"<li>Crab gauge. Keepers are "+RULES.size+" across the shell.</li><li>Fishing license (not needed on a public pier), bucket, gloves, headlamp.</li>")+"</ul></div>";
 }
 function renderSpotCard(site){
   $("spotCard").innerHTML='<div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><div><h2>'+esc(site.name)+'</h2><div class="lbl">'+esc(site.kind||"")+(site.region?" · "+esc(site.region):"")+"</div></div>"+starBtn(site)+"</div>"+
@@ -1001,11 +1024,17 @@ function renderSpots(){
       (s.blurb?'<p class="blurb" style="margin-top:4px">'+esc(s.blurb)+"</p>":"")+
       (s.buzz?'<p class="fine" style="margin-top:4px">'+esc(s.buzz)+"</p>":"")+(s.advisory?'<p class="fine t-bad" style="margin-top:4px;font-weight:600">'+esc(s.advisory)+"</p>":"")+
       '<div class="btns">'+mapLinks(s,true)+(s.custom?'<button class="btn small" type="button" data-rmspot="'+s.id+'">Remove</button>':"")+"</div></div>"+starBtn(s)+"</div>"}).join("");
-  h+='<div class="card"><h2>Add your own spot</h2><form class="f" id="spotForm"><label><span class="lbl">Name</span><input id="sName" required placeholder="Secret jetty"></label><label><span class="lbl">Latitude</span><input id="sLat" required inputmode="decimal" placeholder="38.3050"></label><label><span class="lbl">Longitude</span><input id="sLon" required inputmode="decimal" placeholder="-123.0500"></label><label><span class="lbl">Kind of water</span><select id="sKind"><option value="0.3">Harbor, bay or pier</option><option value="0.6">Jetty or cove</option><option value="1">Open surf beach</option></select></label><div class="wide btns"><button class="btn" type="submit">Add spot</button><button class="btn" type="button" id="sHere">Use where I am now</button></div><p class="wide fine">Tip: in Google Maps, press and hold on the spot to see its latitude and longitude.</p></form></div>';
+  h+='<div class="card"><h2>Add your own spot</h2><form class="f" id="spotForm"><label><span class="lbl">Name</span><input id="sName" required placeholder="Secret jetty"></label><label><span class="lbl">Latitude</span><input id="sLat" required inputmode="decimal" placeholder="38.3050"></label><label><span class="lbl">Longitude</span><input id="sLon" required inputmode="decimal" placeholder="-123.0500"></label><label><span class="lbl">Kind of water</span><select id="sKind"><option value="0.3">Harbor, bay or pier</option><option value="0.6">Jetty or cove</option><option value="1">Open surf beach</option></select></label><div class="wide btns"><button class="btn" type="submit">Add spot</button><button class="btn" type="button" id="sHere">Use where I am now</button></div><p class="wide fine">Anywhere on the West Coast: California, Oregon or Washington. Tip: in Google Maps, press and hold on the spot to see its latitude and longitude.</p></form></div>';
   el.innerHTML=h;
-  $("spotForm").addEventListener("submit",e=>{e.preventDefault();const lat=parseFloat($("sLat").value),lon=parseFloat($("sLon").value);
-    if(!(lat>32&&lat<43&&lon<-116&&lon>-126)){toast("That doesn't look like the California coast. Check the numbers.");return}
-    const ex=+$("sKind").value,s={id:"c"+Date.now(),name:$("sName").value.trim(),short:$("sName").value.trim(),lat,lon,exposure:ex,fresh:ex<.5?.4:0,current:1,gear:ex===1?["snare"]:["snare","hoop"],kind:"Your spot",custom:true};
+  $("spotForm").addEventListener("submit",async e=>{e.preventDefault();const lat=parseFloat($("sLat").value);let lon=parseFloat($("sLon").value);
+    if(lon>116&&lon<126)lon=-lon;   // a forgotten minus sign
+    if(!(lat>32&&lat<49.1&&lon<-116&&lon>-126)){toast("Spots need to be on the West Coast: California, Oregon or Washington. Check the numbers.");return}
+    const ex=+$("sKind").value,nm=$("sName").value.trim(),s={id:"c"+Date.now(),name:nm,short:nm,lat,lon,exposure:ex,fresh:ex<.5?.4:0,current:1,gear:ex===1?["snare"]:["snare","hoop"],kind:"Your spot",custom:true};
+    // tides come from the nearest NOAA station; without the station list, fall back to the built-in California ones
+    try{const st=await stationNear(lat,lon);
+      if(st.km>80){toast("No tide station within 50 miles of that point. Is it on the coast?");return}
+      s.station=st.id;s.strictTide=true;s.access="Tides from NOAA station "+st.name+", "+(st.km<1.6?"under a mile":Math.round(st.km/1.609)+" miles")+" away.";s.region=stateOf(s)==="California"?"":stateOf(s)}
+    catch(err){if(stateOf(s)!=="California"){toast("Couldn't look up a tide station. Check your connection and try again.");return}}
     custom.push(s);store.set("custom",custom);favs.add(s.id);store.set("favs",[...favs]);toast("Spot added. Loading its forecast…");selectSite(s.id)});
   $("sHere").addEventListener("click",()=>{if(!navigator.geolocation){toast("Location isn't available on this device.");return}navigator.geolocation.getCurrentPosition(p=>{$("sLat").value=p.coords.latitude.toFixed(4);$("sLon").value=p.coords.longitude.toFixed(4)},()=>toast("Couldn't get your location. Type it in instead."))});
 }
