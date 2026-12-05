@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052232";
-import { getBrowserPosition, buildProfile, placeLabel } from "./zone.js?v=202612052232";
-import * as ai from "./ai.js?v=202612052232";
-import { loadPhoto, shrink } from "./photos.js?v=202612052232";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052232";
+export const APP_VERSION = "202612052239";
+import { getBrowserPosition, buildProfile, placeLabel } from "./zone.js?v=202612052239";
+import * as ai from "./ai.js?v=202612052239";
+import { loadPhoto, shrink } from "./photos.js?v=202612052239";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052239";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -683,6 +683,13 @@ async function sendQuestion(e) {
 }
 
 // ---------- settings ----------
+function lastFailure() {
+  const f = store.get("lastFailure", null);
+  if (!f) return "";
+  return h`<details style="margin-top:.6rem"><summary class="small">Last problem reading an answer (${esc(new Date(f.at).toLocaleString())})</summary>
+    <p class="small muted" style="margin:.4rem 0">${esc(f.what)}: ${esc(f.error)}</p>
+    <pre style="white-space:pre-wrap;font-size:.75rem;max-height:14rem;overflow:auto;background:var(--mist);padding:.6rem;border-radius:8px">${esc(f.text)}</pre></details>`;
+}
 function renderSettings() {
   const key = ai.getKey();
   app.innerHTML = h`
@@ -718,6 +725,7 @@ function renderSettings() {
         <p class="small muted">${plans().length} plans · ${chats().length} conversations${profile() ? ` · location: ${esc(placeLabel(profile()))}` : ""}</p>
         <button class="btn danger" id="wipe">Delete everything on this device</button>
         <p class="small muted" style="margin:1rem 0 0">App version ${APP_VERSION}</p>
+        ${lastFailure()}
       </div>
     </div>`;
   $("#showkey").addEventListener("change", (e) => ($("#key").type = e.target.checked ? "text" : "password"));

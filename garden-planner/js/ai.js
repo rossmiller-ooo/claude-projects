@@ -1,6 +1,6 @@
 // All calls to Claude. The API key lives only in this browser (localStorage).
-import { Anthropic } from "../vendor/anthropic-sdk.js?v=202612052232";
-import { profileForPrompt } from "./zone.js?v=202612052232";
+import { Anthropic } from "../vendor/anthropic-sdk.js?v=202612052239";
+import { profileForPrompt } from "./zone.js?v=202612052239";
 
 const MODEL = "claude-opus-5-5";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -59,12 +59,50 @@ export function coerce(schema, v) {
   }
 }
 
-function parseJSONText(text) {
-  const t = text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
-  try { return JSON.parse(t); } catch { /* fall through */ }
-  const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
-  throw new Error("no JSON");
+// Returns the first complete {...} object in text, reading strings properly so braces
+// inside text values don't confuse it. Raw line breaks inside strings are escaped on the way.
+function extractObject(text, start) {
+  let depth = 0, inStr = false, esc = false, out = "";
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) { esc = false; out += ch; continue; }
+      if (ch === "\\") { esc = true; out += ch; continue; }
+      if (ch === '"') inStr = false;
+      if (ch === "\n") { out += "\\n"; continue; }
+      if (ch === "\r") continue;
+      if (ch === "\t") { out += "\\t"; continue; }
+      out += ch; continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") { depth--; if (depth === 0) return out + ch; }
+    out += ch;
+  }
+  return out; // unterminated: let the caller fail
+}
+
+export function parseJSONText(text) {
+  try { return JSON.parse(text.trim()); } catch { /* try harder below */ }
+  const fence = text.match(/```(?:json)?\s*\n([\s\S]*?)\n\s*```/i);
+  const sources = fence ? [fence[1], text] : [text];
+  const repair = (o) => o.replace(/,\s*([}\]])/g, "$1").replace(/[\u201c\u201d]/g, '"').replace(/\bNaN\b|\bundefined\b/g, "null");
+  let best = null;
+  for (const src of sources) {
+    // Try each "{" as a possible start; keep the largest object that parses.
+    for (let i = src.indexOf("{"); i >= 0; i = src.indexOf("{", i + 1)) {
+      const obj = extractObject(src, i);
+      let v = null;
+      try { v = JSON.parse(obj); } catch { try { v = JSON.parse(repair(obj)); } catch { /* next */ } }
+      if (v && typeof v === "object" && !Array.isArray(v) && (!best || obj.length > best.len)) best = { v, len: obj.length };
+    }
+    if (best) return best.v;
+  }
+  throw new Error("The reply contained no readable JSON object.");
+}
+
+function rememberFailure(what, text, err) {
+  try { localStorage.setItem("gw.lastFailure", JSON.stringify({ at: new Date().toISOString(), what, error: String(err?.message || err), text: String(text).slice(0, 4000) })); } catch { /* ignore */ }
 }
 
 async function send(base) {
@@ -107,7 +145,18 @@ async function callJSON({ system, messages, schema, effort = "medium", maxTokens
   if (res.stop_reason === "refusal") throw new FriendlyError("Claude declined to answer this one. Try rephrasing.", "refusal");
   if (res.stop_reason === "max_tokens") throw new FriendlyError("The answer ran too long and was cut off. Try a simpler request.", "long");
   const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  try { return coerce(schema, parseJSONText(text)); } catch { throw new FriendlyError("Got an answer Claude couldn't format properly. Please try again.", "parse"); }
+  try { return coerce(schema, parseJSONText(text)); } catch (err) { rememberFailure("first reply", text, err); }
+  // One repair pass: hand the reply back and ask for valid JSON only.
+  try {
+    const fix = await send({
+      model: MODEL, max_tokens: 32000, output_config: { effort: "low" },
+      system: `You convert text into valid JSON. Output only one JSON object matching this JSON Schema, with nothing before or after it:\n${JSON.stringify(schema)}`,
+      messages: [{ role: "user", content: `Turn this into valid JSON matching the schema. Keep all of its content; fill anything missing sensibly.\n\n${text}` }],
+    });
+    const fixed = fix.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    try { return coerce(schema, parseJSONText(fixed)); } catch (err) { rememberFailure("repair reply", fixed, err); }
+  } catch (e) { rememberFailure("repair request", text, e); }
+  throw new FriendlyError("Claude's answer came back in a form the app couldn't read. Please try again; details are saved in Settings.", "parse");
 }
 
 export async function testKey() {
