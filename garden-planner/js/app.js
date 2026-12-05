@@ -1,7 +1,8 @@
-import { getBrowserPosition, buildProfile, placeLabel } from "./zone.js";
-import * as ai from "./ai.js";
-import { loadPhoto, shrink } from "./photos.js";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js";
+export const APP_VERSION = "202612052232";
+import { getBrowserPosition, buildProfile, placeLabel } from "./zone.js?v=202612052232";
+import * as ai from "./ai.js?v=202612052232";
+import { loadPhoto, shrink } from "./photos.js?v=202612052232";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052232";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -716,6 +717,7 @@ function renderSettings() {
         <p class="muted">Plans, conversations, photos and your location are saved in this browser only. Nothing is uploaded anywhere except the requests sent to Claude.</p>
         <p class="small muted">${plans().length} plans · ${chats().length} conversations${profile() ? ` · location: ${esc(placeLabel(profile()))}` : ""}</p>
         <button class="btn danger" id="wipe">Delete everything on this device</button>
+        <p class="small muted" style="margin:1rem 0 0">App version ${APP_VERSION}</p>
       </div>
     </div>`;
   $("#showkey").addEventListener("change", (e) => ($("#key").type = e.target.checked ? "text" : "password"));

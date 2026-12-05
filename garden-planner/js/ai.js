@@ -1,6 +1,6 @@
 // All calls to Claude. The API key lives only in this browser (localStorage).
-import { Anthropic } from "../vendor/anthropic-sdk.js";
-import { profileForPrompt } from "./zone.js";
+import { Anthropic } from "../vendor/anthropic-sdk.js?v=202612052232";
+import { profileForPrompt } from "./zone.js?v=202612052232";
 
 const MODEL = "claude-opus-5-5";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
