@@ -41,34 +41,73 @@ function friendly(e) {
   return new FriendlyError(e?.message || "Something went wrong.", "unknown");
 }
 
-// One request that must come back as JSON matching `schema`.
-// Refusals fall back to another model on the server ("default" routing).
-async function callJSON({ system, messages, schema, effort = "medium", maxTokens = 16000 }) {
+// Fills gaps and fixes types so the rest of the app can trust the shape of an answer.
+export function coerce(schema, v) {
+  if (schema.enum) return schema.enum.includes(v) ? v : (typeof v === "string" && schema.enum.find((e) => e.toLowerCase() === v.toLowerCase().trim())) || schema.enum[0];
+  switch (schema.type) {
+    case "object": {
+      const src = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+      const out = {};
+      for (const [k, sub] of Object.entries(schema.properties)) out[k] = coerce(sub, src[k]);
+      return out;
+    }
+    case "array": return Array.isArray(v) ? v.filter((x) => x != null).map((x) => coerce(schema.items, x)) : [];
+    case "integer": { const n = Math.round(Number(v)); return Number.isFinite(n) ? n : 0; }
+    case "number": { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+    case "boolean": return v === true || v === "true";
+    default: return v == null ? "" : String(v);
+  }
+}
+
+function parseJSONText(text) {
+  const t = text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+  try { return JSON.parse(t); } catch { /* fall through */ }
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+  throw new Error("no JSON");
+}
+
+async function send(base) {
   const c = getClient();
-  const base = {
-    model: MODEL,
-    max_tokens: maxTokens,
-    thinking: { type: "adaptive" },
-    output_config: { effort, format: { type: "json_schema", schema } },
-    system,
-    messages,
-  };
+  try {
+    // Streamed so long answers don't hit request timeouts on slow connections.
+    return await c.beta.messages.stream({ ...base, betas: [FALLBACK_BETA], fallbacks: "default" }).finalMessage();
+  } catch (e) {
+    // If the fallback option itself is rejected, send the same request without it.
+    if (e instanceof Anthropic.BadRequestError && /fallback/i.test(e.message)) return c.messages.stream(base).finalMessage();
+    throw e;
+  }
+}
+
+// One request that must come back as JSON matching `schema`.
+// strict: the API enforces the schema (structured outputs). Big schemas exceed what that
+// feature can compile, so those describe the schema in the prompt instead, and the answer is
+// checked and filled in here. A strict request rejected as too large is retried that way.
+async function callJSON({ system, messages, schema, effort = "medium", maxTokens = 16000, strict = true }) {
+  const base = { model: MODEL, max_tokens: maxTokens, thinking: { type: "adaptive" }, system, messages };
+  const loose = () => ({
+    ...base,
+    output_config: { effort },
+    system: `${system}\n\nRespond with only one JSON object, with no markdown fences and no text before or after it. It must match this JSON Schema exactly (every listed property present, enum values spelled exactly as listed):\n${JSON.stringify(schema)}`,
+  });
   let res;
   try {
-    try {
-      res = await c.beta.messages.create({ ...base, betas: [FALLBACK_BETA], fallbacks: "default" });
-    } catch (e) {
-      // If the fallback option itself is rejected, send the same request without it.
-      if (e instanceof Anthropic.BadRequestError && /fallback/i.test(e.message)) res = await c.messages.create(base);
-      else throw e;
+    if (strict) {
+      try {
+        res = await send({ ...base, output_config: { effort, format: { type: "json_schema", schema } } });
+      } catch (e) {
+        if (!(e instanceof Anthropic.BadRequestError && /grammar|schema|too large|too complex/i.test(e.message))) throw e;
+        strict = false;
+      }
     }
+    if (!strict) res = await send(loose());
   } catch (e) {
     throw friendly(e);
   }
   if (res.stop_reason === "refusal") throw new FriendlyError("Claude declined to answer this one. Try rephrasing.", "refusal");
   if (res.stop_reason === "max_tokens") throw new FriendlyError("The answer ran too long and was cut off. Try a simpler request.", "long");
   const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-  try { return JSON.parse(text); } catch { throw new FriendlyError("Got an answer Claude couldn't format properly. Please try again.", "parse"); }
+  try { return coerce(schema, parseJSONText(text)); } catch { throw new FriendlyError("Got an answer Claude couldn't format properly. Please try again.", "parse"); }
 }
 
 export async function testKey() {
@@ -256,7 +295,7 @@ ${PLANT_RULES}
 
 ${SCENE_RULES}` },
   ];
-  return callJSON({ system: DESIGNER, messages: [{ role: "user", content }], schema: PLAN, effort: "high" });
+  return callJSON({ system: DESIGNER, messages: [{ role: "user", content }], schema: PLAN, effort: "high", strict: false, maxTokens: 32000 });
 }
 
 function planForPrompt(plan) {
@@ -289,7 +328,7 @@ Rebalance the design around their choices: you may add at most 2 new plants to f
 summary: 2-3 sentences saying what you changed and why.
 
 ${PLANT_RULES}`;
-  return callJSON({ system: DESIGNER, messages: [{ role: "user", content: text }], schema: REPLAN, effort: "medium" });
+  return callJSON({ system: DESIGNER, messages: [{ role: "user", content: text }], schema: REPLAN, effort: "medium", strict: false, maxTokens: 32000 });
 }
 
 const ADVISOR = `You are a friendly, expert gardener answering questions from a home gardener.
