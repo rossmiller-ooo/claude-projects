@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052300";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052300";
-import * as ai from "./ai.js?v=202612052300";
-import { loadPhoto, shrink } from "./photos.js?v=202612052300";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052300";
+export const APP_VERSION = "202612052305";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052305";
+import * as ai from "./ai.js?v=202612052305";
+import { loadPhoto, shrink } from "./photos.js?v=202612052305";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052305";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -147,7 +147,7 @@ function renderHome() {
         <h1>Grow what belongs where you live.</h1>
         <p class="lead muted">Share a photo of a spot in your yard and what you'd like from it. You'll get vegetables, flowers or landscape plants suited to your zone, and a picture of how it could look once it's grown in.</p>
         <a class="btn" href="#plan">🌱 Plan a space</a>
-        <a class="btn ghost" href="#ask" style="margin-left:.4rem">💬 Ask a question</a>
+        <a class="btn" href="#ask" style="margin-left:.4rem">💬 Ask a question</a>
       </div>
       ${locationCard(p)}
     </section>
