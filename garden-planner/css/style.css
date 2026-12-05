@@ -61,6 +61,9 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--sage);border-col
 .seg button{border:0;background:#fff;padding:.5rem .95rem;font:inherit;cursor:pointer;color:var(--ink);min-height:40px}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button.on{background:var(--moss);color:#fff}
+.seg.full{display:flex;flex-wrap:nowrap;width:100%}
+.seg.full button{flex:1 1 auto;white-space:nowrap;padding:.5rem .6rem}
+@media (max-width:420px){.seg.full button{font-size:.92rem;padding:.5rem .4rem}}
 .seg.sm button{padding:.3rem .7rem;font-size:.9rem;min-height:34px}
 .chips{display:flex;flex-wrap:wrap;gap:.4rem}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.3rem .8rem;font:inherit;font-size:.9rem;cursor:pointer;color:var(--ink)}
@@ -83,8 +86,8 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--sage);border-col
 @media (max-width:860px){.hero{grid-template-columns:1fr;gap:1.25rem}}
 .lead{font-size:1.1rem}
 .loc{background:linear-gradient(135deg,var(--mist),#fff);border:1px solid var(--line);border-radius:16px;padding:1.4rem}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:.5rem}
-.stat{font-family:Fraunces,serif;font-size:1.9rem;color:var(--forest);line-height:1.1}
+.stats{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:.75rem;margin-top:.5rem}
+.stat{font-family:Fraunces,serif;font-size:clamp(1.35rem,6vw,1.9rem);color:var(--forest);line-height:1.15;white-space:nowrap}
 .zipform{display:flex;gap:.5rem;margin-top:.8rem}
 .zipform input{max-width:10rem}
 .feature{display:flex;gap:1rem}

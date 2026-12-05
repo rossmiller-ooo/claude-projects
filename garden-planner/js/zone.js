@@ -122,8 +122,27 @@ export function climateFromDailyMins(times, mins, southern = false) {
 async function climateFor(lat, lon) {
   const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}`
     + `&start_date=${CLIMATE_START}&end_date=${CLIMATE_END}&daily=temperature_2m_min&temperature_unit=fahrenheit&timezone=auto`;
-  const d = await getJSON(url);
-  return climateFromDailyMins(d.daily.time, d.daily.temperature_2m_min, lat < 0);
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 30000);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      if (!r.ok) throw new Error(`weather history service answered ${r.status}`);
+      const d = await r.json();
+      if (!d?.daily?.time?.length) throw new Error("weather history came back empty");
+      return climateFromDailyMins(d.daily.time, d.daily.temperature_2m_min, lat < 0);
+    } catch (e) {
+      lastErr = e.name === "AbortError" ? new Error("weather history took too long to load") : e;
+    } finally { clearTimeout(timer); }
+  }
+  throw lastErr;
+}
+
+// Fetches frost dates again for a saved location (used when the first try failed).
+export async function refreshClimate(p) {
+  const c = await climateFor(p.lat, p.lon);
+  return { ...p, lastFrost: c.lastFrost, firstFrost: c.firstFrost, seasonDays: c.seasonDays, frostFree: c.frostFree, climateError: "" };
 }
 
 // Builds the profile the rest of the app uses. Pieces that fail are left blank
@@ -137,13 +156,14 @@ export async function buildProfile({ lat, lon, zip }) {
   }
   const [place, climate] = await Promise.all([
     reverseGeocode(lat, lon),
-    climateFor(lat, lon).catch(() => null),
+    climateFor(lat, lon).catch((e) => ({ error: e.message || "couldn't load" })),
   ]);
+  const climateError = climate?.error || "";
   if (!zoneInfo && place.country === "US" && place.zip) {
     zoneInfo = await usdaZoneForZip(place.zip.slice(0, 5)).catch(() => null);
   }
   let zoneSource = "USDA 2023 map";
-  if (!zoneInfo && climate?.avgExtremeMinF != null) {
+  if (!zoneInfo && !climateError && climate?.avgExtremeMinF != null) {
     zoneInfo = zoneFromExtremeMin(climate.avgExtremeMinF);
     zoneSource = "estimated from 30 years of weather data";
   }
@@ -158,6 +178,7 @@ export async function buildProfile({ lat, lon, zip }) {
     firstFrost: climate?.firstFrost ?? null,
     seasonDays: climate?.seasonDays ?? null,
     frostFree: climate?.frostFree ?? false,
+    climateError,
     updated: new Date().toISOString(),
   };
 }

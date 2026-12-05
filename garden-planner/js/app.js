@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052239";
-import { getBrowserPosition, buildProfile, placeLabel } from "./zone.js?v=202612052239";
-import * as ai from "./ai.js?v=202612052239";
-import { loadPhoto, shrink } from "./photos.js?v=202612052239";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052239";
+export const APP_VERSION = "202612052300";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052300";
+import * as ai from "./ai.js?v=202612052300";
+import { loadPhoto, shrink } from "./photos.js?v=202612052300";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052300";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -114,19 +114,20 @@ function locationCard(p) {
       <form class="zipform" id="zipform"><input type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="or ZIP code" aria-label="ZIP code" required><button class="btn ghost" type="submit">Go</button></form>
       <p class="small muted" id="locmsg" style="margin-top:.6rem"></p>
     </div>`;
-  const frost = p.frostFree
-    ? `<div><div class="stat">Rare</div><div class="muted small">Frost</div></div><div><div class="stat">Year-round</div><div class="muted small">Growing season</div></div>`
-    : `<div><div class="stat">${p.lastFrost || "—"}</div><div class="muted small">Avg. last spring frost</div></div>
-       <div><div class="stat">${p.firstFrost || "—"}</div><div class="muted small">Avg. first fall frost</div></div>`;
+  const missing = !p.frostFree && !p.lastFrost;
+  const frostVal = (v) => (p.frostFree ? "Rare" : v || "—");
+  const extra = [p.zoneRange ? `Winter low ${esc(p.zoneRange)}` : "", p.frostFree ? "frost is rare, so you can grow year-round" : p.seasonDays ? `${p.seasonDays} frost-free days` : ""].filter(Boolean).join(" · ");
   return h`
     <div class="loc">
       <div class="muted small">Growing conditions for <b>${esc(placeLabel(p))}</b></div>
       <div class="stats">
-        <div><div class="stat">${esc(p.zone)}</div><div class="muted small">Hardiness zone<br>${esc(p.zoneRange)}</div></div>
-        ${frost}
-        ${p.seasonDays && !p.frostFree ? `<div><div class="stat">${p.seasonDays}</div><div class="muted small">Frost-free days</div></div>` : ""}
+        <div><div class="stat">${esc(p.zone)}</div><div class="muted small">Zone</div></div>
+        <div><div class="stat">${frostVal(p.lastFrost)}</div><div class="muted small">Last frost</div></div>
+        <div><div class="stat">${frostVal(p.firstFrost)}</div><div class="muted small">First frost</div></div>
       </div>
-      <p class="small muted" style="margin:.8rem 0 0">Zone: ${esc(p.zoneSource)}. Frost dates: 1991–2020 averages.
+      ${extra ? `<p class="small muted" style="margin:.6rem 0 0">${extra}</p>` : ""}
+      ${missing ? `<p class="small" id="climatemsg" style="margin:.4rem 0 0">Frost dates didn't load${p.climateError ? ` (${esc(p.climateError)})` : ""}. <button class="linkbtn" id="retryclimate">Retry</button></p>` : ""}
+      <p class="small muted" style="margin:.8rem 0 0">Zone: ${esc(p.zoneSource)}. Frost dates: average of 1991–2020.
         <button class="linkbtn" id="changeloc">Change location</button></p>
       <div id="relocate" hidden>
         <button class="btn sm" id="useloc" style="margin-top:.6rem">📍 Use my location</button>
@@ -166,6 +167,7 @@ function planCard(rec) {
   return h`<a class="plancard" href="#p/${rec.id}"><div class="thumb">${thumb}</div><div class="body"><b>${esc(rec.plan.title)}</b><div class="small muted">${n} kinds of plants · ${new Date(rec.created).toLocaleDateString()}</div></div></a>`;
 }
 
+let climateAutoTried = false;
 function wireLocation() {
   const msg = () => $("#locmsg");
   const done = async (fnArgs) => {
@@ -176,6 +178,19 @@ function wireLocation() {
       route();
     } catch (e) { msg().textContent = e.message; }
   };
+  const retry = async (auto) => {
+    const p = profile(), m = $("#climatemsg");
+    if (!p || !m) return;
+    m.textContent = "Loading frost dates…";
+    try { store.set("profile", await refreshClimate(p)); if (location.hash.replace("#", "") in { "": 1, home: 1 }) route(); }
+    catch (e) {
+      store.set("profile", { ...p, climateError: e.message });
+      m.innerHTML = `Frost dates didn't load (${esc(e.message)}). <button class="linkbtn" id="retryclimate">Retry</button>`;
+      $("#retryclimate")?.addEventListener("click", () => retry(false));
+    }
+  };
+  $("#retryclimate")?.addEventListener("click", () => retry(false));
+  if ($("#retryclimate") && !climateAutoTried) { climateAutoTried = true; retry(true); }
   $("#changeloc")?.addEventListener("click", () => { $("#relocate").hidden = false; $("#changeloc").hidden = true; });
   $("#useloc")?.addEventListener("click", async () => {
     msg().textContent = "Asking your browser for your location…";
@@ -199,7 +214,7 @@ function renderPlanForm() {
         <span class="label" style="margin-top:0">Photos of the space <span class="muted" style="font-weight:400">(1 to 3, from the front if you can)</span></span>
         <div class="photos" id="photos"></div>
         <span class="label">What kind of garden?</span>
-        <div class="seg" id="gtype">
+        <div class="seg full" id="gtype">
           <button type="button" data-v="veg">Vegetables</button><button type="button" data-v="flowers">Flowers &amp; landscape</button><button type="button" data-v="both">Both</button>
         </div>
         <label for="goal">Describe your goal</label>
@@ -208,7 +223,7 @@ function renderPlanForm() {
       <div class="card">
         <h3>A few details <span class="muted small" style="font-family:'Source Sans 3';font-weight:400">(optional; estimated from your photos if left blank)</span></h3>
         <span class="label">Sunlight</span>
-        <div class="seg" id="sun">
+        <div class="seg full" id="sun">
           <button type="button" data-v="">Not sure</button><button type="button" data-v="full sun (6+ hours)">Full sun</button><button type="button" data-v="part sun / part shade (3-6 hours)">Part sun</button><button type="button" data-v="shade (under 3 hours)">Shade</button>
         </div>
         <label for="size">Approximate size</label>
