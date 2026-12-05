@@ -1,0 +1,314 @@
+// All calls to Claude. The API key lives only in this browser (localStorage).
+import { Anthropic } from "../vendor/anthropic-sdk.js";
+import { profileForPrompt } from "./zone.js";
+
+const MODEL = "claude-opus-5-5";
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+let client = null;
+let clientKey = null;
+
+export function getKey() { return localStorage.getItem("gw.apiKey") || ""; }
+export function setKey(k) { localStorage.setItem("gw.apiKey", k.trim()); client = null; }
+export function clearKey() { localStorage.removeItem("gw.apiKey"); client = null; }
+
+function getClient() {
+  const key = getKey();
+  if (!key) throw new FriendlyError("Add your Anthropic API key in Settings first.", "nokey");
+  if (!client || clientKey !== key) {
+    client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true, maxRetries: 2, timeout: 5 * 60 * 1000 });
+    clientKey = key;
+  }
+  return client;
+}
+
+export class FriendlyError extends Error {
+  constructor(message, code) { super(message); this.code = code; }
+}
+
+function friendly(e) {
+  if (e instanceof FriendlyError) return e;
+  if (e instanceof Anthropic.AuthenticationError) return new FriendlyError("Your API key wasn't accepted. Check it in Settings.", "auth");
+  if (e instanceof Anthropic.PermissionDeniedError) return new FriendlyError("This API key isn't allowed to use this model. Check your Anthropic console.", "perm");
+  if (e instanceof Anthropic.RateLimitError) return new FriendlyError("Too many requests right now (or your spending limit was reached). Wait a minute and try again.", "rate");
+  if (e instanceof Anthropic.BadRequestError) {
+    const msg = e.error?.error?.message || e.message || "";
+    if (/credit balance/i.test(msg)) return new FriendlyError("Your Anthropic account is out of credit. Add credit in the Anthropic console.", "credit");
+    return new FriendlyError(`The request was rejected: ${msg}`, "bad");
+  }
+  if (e instanceof Anthropic.InternalServerError || e?.status === 529) return new FriendlyError("Claude is busy at the moment. Try again in a minute.", "busy");
+  if (e instanceof Anthropic.APIConnectionError) return new FriendlyError("Couldn't reach Claude. Check your internet connection and try again.", "network");
+  return new FriendlyError(e?.message || "Something went wrong.", "unknown");
+}
+
+// One request that must come back as JSON matching `schema`.
+// Refusals fall back to another model on the server ("default" routing).
+async function callJSON({ system, messages, schema, effort = "medium", maxTokens = 16000 }) {
+  const c = getClient();
+  const base = {
+    model: MODEL,
+    max_tokens: maxTokens,
+    thinking: { type: "adaptive" },
+    output_config: { effort, format: { type: "json_schema", schema } },
+    system,
+    messages,
+  };
+  let res;
+  try {
+    try {
+      res = await c.beta.messages.create({ ...base, betas: [FALLBACK_BETA], fallbacks: "default" });
+    } catch (e) {
+      // If the fallback option itself is rejected, send the same request without it.
+      if (e instanceof Anthropic.BadRequestError && /fallback/i.test(e.message)) res = await c.messages.create(base);
+      else throw e;
+    }
+  } catch (e) {
+    throw friendly(e);
+  }
+  if (res.stop_reason === "refusal") throw new FriendlyError("Claude declined to answer this one. Try rephrasing.", "refusal");
+  if (res.stop_reason === "max_tokens") throw new FriendlyError("The answer ran too long and was cut off. Try a simpler request.", "long");
+  const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  try { return JSON.parse(text); } catch { throw new FriendlyError("Got an answer Claude couldn't format properly. Please try again.", "parse"); }
+}
+
+export async function testKey() {
+  const c = getClient();
+  try {
+    await c.messages.create({ model: MODEL, max_tokens: 64, output_config: { effort: "low" }, messages: [{ role: "user", content: "Reply with the word ok." }] });
+    return true;
+  } catch (e) { throw friendly(e); }
+}
+
+// ---------- schemas ----------
+const str = { type: "string" };
+const num = { type: "number" };
+const int = { type: "integer" };
+const bool = { type: "boolean" };
+const obj = (properties) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const arr = (items) => ({ type: "array", items });
+const en = (...values) => ({ type: "string", enum: values });
+
+export const FORMS = ["upright", "mound", "spike", "grass", "groundcover", "vine", "shrub", "tree", "rosette", "staked", "stalk", "bulb"];
+
+const PLANT = obj({
+  id: str,
+  common_name: str,
+  latin_name: str,
+  category: en("vegetable", "herb", "fruit", "perennial", "annual", "bulb", "shrub", "grass", "groundcover", "tree", "vine"),
+  native: bool,
+  height_ft: num,
+  spread_ft: num,
+  quantity: int,
+  row: en("back", "middle", "front", "edge"),
+  spacing_in: int,
+  bloom_months: arr(int),
+  flower_color: str,
+  foliage_color: str,
+  form: en(...FORMS),
+  evergreen: bool,
+  sun: en("full sun", "part sun", "part shade", "shade"),
+  water: en("low", "medium", "high"),
+  why: str,
+  care: str,
+  plant_when: str,
+  harvest: str,
+  deer_resistant: bool,
+  pet_safe: bool,
+  cost_each_usd: num,
+});
+
+const POINT = obj({ x: int, y: int });
+
+const SCENE = obj({
+  backdrop: en("house_wall", "fence", "hedge", "open_lawn", "woods", "garden_wall"),
+  backdrop_material: en("siding", "brick", "stucco", "stone", "wood", "vinyl", "none"),
+  backdrop_color: str,
+  trim_color: str,
+  backdrop_height_ft: num,
+  windows: arr(obj({ x_start_pct: num, x_end_pct: num, sill_height_ft: num, height_ft: num })),
+  doors: arr(obj({ x_pct: num, width_ft: num })),
+  ground_in_front: en("lawn", "mulch", "gravel", "patio", "path", "dirt"),
+  bed_edge: en("none", "stone", "brick", "timber", "metal", "raised_bed"),
+  soil_color: str,
+  lawn_color: str,
+  sky_visible: bool,
+  features: arr(obj({
+    kind: en("tree", "shrub", "boulder", "downspout", "ac_unit", "steps", "spigot", "birdbath", "trellis", "lamp_post", "mailbox", "fence_post"),
+    x_pct: num, size_ft: num, keep: bool, color: str,
+  })),
+  photo_overlay: obj({
+    usable: bool,
+    photo_index: int,
+    bed_back_left: POINT, bed_back_right: POINT, bed_front_right: POINT, bed_front_left: POINT,
+    px_per_ft_back: num, px_per_ft_front: num,
+  }),
+});
+
+const CAL = arr(obj({ when: str, task: str }));
+
+const PLAN = obj({
+  title: str,
+  summary: str,
+  observations: str,
+  native_region: str,
+  site: obj({
+    sun: en("full sun", "part sun", "part shade", "shade"),
+    soil: str,
+    width_ft: num,
+    depth_ft: num,
+    scene: SCENE,
+  }),
+  plants: arr(PLANT),
+  alternatives: arr(PLANT),
+  calendar: CAL,
+  tips: arr(str),
+});
+
+const REPLAN = obj({ summary: str, plants: arr(PLANT), alternatives: arr(PLANT), calendar: CAL, tips: arr(str) });
+
+const CHECK = obj({ verdict: en("good", "caution", "poor"), reason: str, plant: PLANT, better_option: str });
+
+const ANSWER = obj({
+  answer_markdown: str,
+  diagnosis: obj({
+    applies: bool,
+    plant: str,
+    issue: str,
+    confidence: en("high", "medium", "low"),
+    explanation: str,
+    actions: arr(obj({ category: en("water", "light", "prune", "fertilize", "pests", "disease", "soil", "mulch", "other"), advice: str })),
+    also_possible: arr(str),
+    follow_up: str,
+  }),
+  suggested_questions: arr(str),
+});
+
+// ---------- prompts ----------
+const today = () => new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+
+const DESIGNER = `You are an experienced horticulturist and garden designer helping a home gardener.
+Base every recommendation on the gardener's hardiness zone, frost dates, region and the site you can see.
+Never recommend plants that are invasive in the gardener's region. Be honest about trade-offs.
+Write plainly for a home gardener: short sentences, no jargon without a quick explanation.`;
+
+const PLANT_RULES = `Plant fields:
+- id: short kebab-case id, unique in the plan (e.g. "purple-coneflower").
+- quantity: how many to buy so the plan fills the space at mature size (use spread_ft and the bed size).
+- row: "back" for the tallest plants (against the wall/fence, or the north side of an open vegetable bed), "middle", "front", and "edge" for low edging. Keep plants that would block windows below the sill.
+- bloom_months: month numbers (1-12) when it flowers. For edibles, the months the crop is visible and ready (ripe tomatoes, squash, pea pods); [] for plants grown only for foliage.
+- flower_color and foliage_color: realistic hex colours (#rrggbb) used to draw the plant; flower_color "" if the flowers are insignificant. For edibles, flower_color is the colour of the visible crop (red tomatoes, yellow squash) or "" for leafy crops.
+- form: the drawing shape. upright = stems topped with flowers (coneflower, phlox); mound = rounded clump (catmint, hosta-like, bush beans, peppers); spike = flower spikes (salvia, lavender, liatris); grass = arching grass blades; groundcover = low mat; vine = climbs a support (cucumbers, peas, clematis); shrub; tree; rosette = leafy head (lettuce, kale, chard); staked = caged or staked crop (tomatoes); stalk = tall single stalks (corn, sunflowers, hollyhock); bulb = strappy leaves with a flower (tulips, alliums, garlic, onions).
+- native: true only if the species is native to the gardener's state/region (cultivars of native species count, but say so in "why").
+- harvest: when and how to harvest for edibles; "" for ornamentals.
+- plant_when: a specific timing for this location (use the frost dates), e.g. "Transplant after May 10" or "Sow seed in early fall".
+- pet_safe: false if toxic to dogs or cats (ASPCA). deer_resistant: true only if deer usually leave it alone.
+- cost_each_usd: typical US garden-centre price for the size you'd buy (seed packets count as one item).`;
+
+const SCENE_RULES = `Scene fields (used to draw an illustration of this exact space; match the photos as closely as you can):
+- backdrop: what is behind the bed as seen in the photos. backdrop_material and colours (#rrggbb) should match the photo. backdrop_height_ft: visible height of that wall/fence/hedge (0 for open_lawn).
+- windows and doors: positions measured across the bed from the left edge as a percentage of its width (0-100), with sill height and window height in feet.
+- ground_in_front, bed_edge, soil_color, lawn_color: what you see in the photos.
+- features: existing things to keep in the picture (trees, shrubs, downspouts, AC units, steps...). x_pct across the bed, size_ft roughly their height, keep=false if you suggest removing it.
+- photo_overlay: lets the app draw the new plants on top of one of the gardener's photos. Choose the photo that shows the planting area most clearly from the front (photo_index is 0-based). Give the four corners of the ground area to be planted as absolute pixel coordinates in that photo (sizes are given next to each photo; origin is the top-left). px_per_ft_back and px_per_ft_front: about how many pixels one foot of height spans at the back and the front edge of the bed (use doors ~6.7 ft, siding courses, bricks, fence boards, people or tools as references). If the area isn't clearly visible from a usable angle, set usable=false and fill the rest with zeros.`;
+
+function photoBlocks(photos) {
+  const out = [];
+  photos.forEach((p, i) => {
+    out.push({ type: "text", text: `Photo ${i + 1} (photo_index ${i}), ${p.w}×${p.h} px:` });
+    out.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: p.dataUrl.split(",")[1] } });
+  });
+  return out;
+}
+
+function gardenBrief(input) {
+  const kind = { veg: "a vegetable (and herb) garden", flowers: "flowers and landscaping", both: "a mix of edibles and ornamentals" }[input.gardenType];
+  const lines = [
+    `Today is ${today()}.`,
+    profileForPrompt(input.profile),
+    `The gardener wants ${kind}.`,
+    `Their goal, in their words: """${input.goal.trim() || "(no description given)"}"""`,
+    `Sunlight: ${input.sun || "not given; judge it from the photos and say what you assumed"}.`,
+    `Size: ${input.size || "not given; estimate from the photos and say what you assumed"}.`,
+    `Maintenance they want: ${input.maintenance}.`,
+  ];
+  if (input.nativeOnly) lines.push("NATIVE ONLY: every ornamental plant (and every alternative) must be native to the gardener's state/region. Vegetables and herbs are exempt. Fill native_region with the region you used (e.g. \"Southern Blue Ridge, North Carolina\").");
+  else lines.push("Natives are welcome but not required; set native correctly. Fill native_region with the native-plant region for this location.");
+  if (input.deer) lines.push("Deer visit this garden: prefer deer-resistant plants.");
+  if (input.pets) lines.push("Dogs or cats use this space: avoid plants toxic to pets.");
+  return lines.join("\n");
+}
+
+export async function recommendPlan(input) {
+  const content = [
+    ...photoBlocks(input.photos),
+    { type: "text", text: `${gardenBrief(input)}
+
+Design a planting plan for this space.
+- Recommend 4 to 9 kinds of plants that work together (heights, bloom times through the season, textures). For vegetables, choose what will be productive here and fits the space; include companion herbs or flowers where useful.
+- Also give 3 to 5 alternatives the gardener could swap in.
+- observations: 2-3 sentences on what you see in the photos (light, soil, slope, existing plants, constraints).
+- summary: 2-3 sentences on the idea of the design.
+- calendar: 4 to 8 dated tasks for the first year at this location (planting, sowing indoors, mulching, harvest...).
+- tips: 3 to 5 short practical tips for this space.
+- title: a short name for the space, e.g. "South-side pollinator bed".
+
+${PLANT_RULES}
+
+${SCENE_RULES}` },
+  ];
+  return callJSON({ system: DESIGNER, messages: [{ role: "user", content }], schema: PLAN, effort: "high" });
+}
+
+function planForPrompt(plan) {
+  const site = { ...plan.site, scene: undefined };
+  return JSON.stringify({ title: plan.title, site, native_region: plan.native_region, plants: plan.plants.map(({ id, common_name, latin_name, quantity, row, height_ft, spread_ft, bloom_months }) => ({ id, common_name, latin_name, quantity, row, height_ft, spread_ft, bloom_months })) });
+}
+
+export async function checkPlant(input, plan, name) {
+  const text = `${gardenBrief(input)}
+
+The current plan (JSON): ${planForPrompt(plan)}
+
+The gardener wants to add: """${name}"""
+Decide whether it suits this location and this space. verdict: good (fits well), caution (can work, with care) or poor (wrong zone, light, size, invasive, or breaks the native-only rule). reason: one or two sentences.
+Fill plant with the closest real plant to what they asked for, sized to fit the plan (quantity for this space, a sensible row).
+better_option: if the verdict is not good, name a better plant for the same purpose; otherwise "".
+
+${PLANT_RULES}`;
+  return callJSON({ system: DESIGNER, messages: [{ role: "user", content: text }], schema: CHECK, effort: "medium", maxTokens: 8000 });
+}
+
+export async function replan(input, plan, removed) {
+  const text = `${gardenBrief(input)}
+
+The gardener has edited the plan. Their current plant list is final: keep every plant in it with their chosen quantities, unless a quantity clearly cannot fit (then reduce it and say so in the summary).
+Current plan (JSON): ${planForPrompt(plan)}
+Plants they removed (don't add these back): ${removed.length ? removed.join(", ") : "none"}.
+
+Rebalance the design around their choices: you may add at most 2 new plants to fill gaps (bloom time, height, empty space), fix rows so tall plants are behind short ones, and refresh the alternatives, calendar and tips. Return the full plant list.
+summary: 2-3 sentences saying what you changed and why.
+
+${PLANT_RULES}`;
+  return callJSON({ system: DESIGNER, messages: [{ role: "user", content: text }], schema: REPLAN, effort: "medium" });
+}
+
+const ADVISOR = `You are a friendly, expert gardener answering questions from a home gardener.
+Tailor every answer to their location, zone and today's date. Be specific (amounts, timing, products by type rather than brand) and honest about uncertainty.
+When they share a photo of a plant, identify it and look closely for problems (watering, light, nutrients, pests, disease, pruning needs, transplant shock).
+Fill "diagnosis" only when a photo of a plant or a plant problem is involved (applies=true); otherwise applies=false and leave its text fields "" and arrays [].
+Put the diagnosis details in the diagnosis object, not in answer_markdown; answer_markdown then holds the rest: longer-term advice, context, what to watch for.
+answer_markdown may use **bold**, short paragraphs and "- " bullet lists. Keep it under about 250 words.
+diagnosis.follow_up: a photo or detail that would make you more certain, or "".
+suggested_questions: 2-3 short follow-up questions the gardener might ask next.`;
+
+// history: [{role, text, photos?}]
+export async function ask(profile, history) {
+  const messages = history.map((m) => {
+    if (m.role === "assistant") return { role: "assistant", content: m.raw ? JSON.stringify(m.raw) : m.text };
+    const content = [...photoBlocks(m.photos || [])];
+    content.push({ type: "text", text: m.text || "(see photo)" });
+    return { role: "user", content };
+  });
+  const system = `${ADVISOR}\n\nToday is ${today()}. ${profileForPrompt(profile)}`;
+  return callJSON({ system, messages, schema: ANSWER, effort: "medium", maxTokens: 12000 });
+}
