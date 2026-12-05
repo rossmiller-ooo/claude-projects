@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052305";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052305";
-import * as ai from "./ai.js?v=202612052305";
-import { loadPhoto, shrink } from "./photos.js?v=202612052305";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052305";
+export const APP_VERSION = "202612052310";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052310";
+import * as ai from "./ai.js?v=202612052310";
+import { loadPhoto, shrink } from "./photos.js?v=202612052310";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052310";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
