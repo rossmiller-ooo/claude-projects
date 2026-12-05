@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Groundwork — Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --forest:#24412f; --moss:#3f6b4a; --sage:#8fae8b; --leaf:#5c8f4e;
+    --mist:#eef3ea; --paper:#fbfaf5; --soil:#7a5a3c; --bloom:#c8644f;
+    --ink:#22302a; --muted:#5d6b62; --line:#d9e2d3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 "Source Sans 3",system-ui,sans-serif}
+  h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;color:var(--forest);line-height:1.2;margin:0 0 .4em}
+  h1{font-size:2.3rem} h2{font-size:1.6rem} h3{font-size:1.15rem}
+  .note{background:#fff7e0;border:1px dashed #d8b75a;color:#6b5418;font-size:.85rem;padding:.5rem .8rem;border-radius:8px;margin:0 0 1rem}
+  header{background:var(--forest);color:#fff;padding:.8rem 1.5rem;display:flex;align-items:center;gap:2rem;flex-wrap:wrap}
+  .logo{font-family:Fraunces,serif;font-size:1.4rem;display:flex;align-items:center;gap:.5rem}
+  nav{display:flex;gap:.3rem;flex-wrap:wrap}
+  nav button{background:none;border:0;color:#d7e6d2;font:inherit;padding:.45rem .9rem;border-radius:999px;cursor:pointer}
+  nav button.on{background:var(--mist);color:var(--forest);font-weight:600}
+  .zonechip{margin-left:auto;background:rgba(255,255,255,.12);padding:.35rem .9rem;border-radius:999px;font-size:.9rem}
+  main{max-width:1150px;margin:0 auto;padding:2rem 1.5rem 4rem}
+  .screen{display:none}.screen.on{display:block}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:1.4rem;box-shadow:0 1px 2px rgba(36,65,47,.05)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+  .btn{display:inline-block;background:var(--moss);color:#fff;border:0;border-radius:10px;padding:.7rem 1.3rem;font:600 1rem "Source Sans 3",sans-serif;cursor:pointer}
+  .btn.ghost{background:transparent;color:var(--moss);border:1.5px solid var(--moss)}
+  .btn.sm{padding:.35rem .8rem;font-size:.88rem}
+  label{font-weight:600;display:block;margin:.9rem 0 .3rem}
+  input[type=text],textarea,select{width:100%;padding:.65rem .8rem;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
+  textarea{min-height:110px}
+  .muted{color:var(--muted)}
+  .pill{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.8rem;background:var(--mist);color:var(--moss);margin:.1rem .2rem .1rem 0}
+  .pill.native{background:#e3efdc;color:#2f5b2a;border:1px solid #b9d3ad}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg span{padding:.45rem 1rem;cursor:pointer;background:#fff}
+  .seg span.on{background:var(--moss);color:#fff}
+  .toggle{display:flex;align-items:center;gap:.7rem;margin-top:1rem;padding:.8rem;border-radius:10px;background:var(--mist)}
+  .sw{width:44px;height:24px;border-radius:12px;background:var(--leaf);position:relative;flex:none}
+  .sw::after{content:"";position:absolute;right:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff}
+  .drop{border:2px dashed var(--sage);border-radius:12px;padding:1rem;display:flex;gap:.8rem;align-items:center}
+  .thumb{width:110px;height:80px;border-radius:8px;position:relative;flex:none;background:linear-gradient(160deg,#9fb98d,#6f8f5e 55%,#8b6b4a 56%,#a6845f)}
+  .thumb.b{background:linear-gradient(170deg,#c9d7e0,#a9bfa0 45%,#7c9a6a 46%,#8c7151)}
+  .thumb i{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;background:#fff;border:1px solid var(--line);font-style:normal;font-size:.8rem;text-align:center;line-height:20px;cursor:pointer}
+  .addslot{width:110px;height:80px;border-radius:8px;border:1.5px dashed var(--sage);display:grid;place-items:center;color:var(--moss);font-size:.85rem;text-align:center}
+  .hero{display:grid;grid-template-columns:1.2fr 1fr;gap:2rem;align-items:center;margin-bottom:2rem}
+  .loc{background:linear-gradient(135deg,var(--mist),#fff);border:1px solid var(--line);border-radius:16px;padding:1.6rem}
+  .stat{font-family:Fraunces,serif;font-size:2rem;color:var(--forest)}
+  .feature{display:flex;gap:1rem}
+  .feature .ic{width:44px;height:44px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:1.4rem;flex:none}
+  /* results */
+  .results{display:grid;grid-template-columns:1fr 330px;gap:1.5rem;align-items:start}
+  .plant{display:grid;grid-template-columns:64px 1fr auto;gap:1rem;align-items:center;padding:1rem;border:1px solid var(--line);border-radius:12px;background:#fff;margin-bottom:.7rem}
+  .plant .sw2{width:64px;height:64px;border-radius:10px}
+  .plant.off{opacity:.5}
+  .plant .meta{font-size:.88rem;color:var(--muted)}
+  .side{position:sticky;top:1rem}
+  .sel{display:flex;justify-content:space-between;align-items:center;padding:.45rem 0;border-bottom:1px solid var(--line);font-size:.95rem}
+  .sel b{font-weight:600}
+  .x{color:var(--bloom);cursor:pointer;font-weight:600}
+  .tabs{display:flex;gap:.4rem;margin:.4rem 0 1rem}
+  .tabs span{padding:.3rem .8rem;border-radius:999px;border:1px solid var(--line);font-size:.88rem;cursor:pointer;background:#fff}
+  .tabs span.on{background:var(--forest);color:#fff;border-color:var(--forest)}
+  .viz{border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#fff}
+  .vizbar{display:flex;justify-content:space-between;align-items:center;padding:.7rem 1rem;border-top:1px solid var(--line);font-size:.9rem}
+  /* ask */
+  .chat{display:grid;grid-template-columns:260px 1fr;gap:1.5rem}
+  .msg{max-width:85%;padding:.8rem 1rem;border-radius:14px;margin:.6rem 0}
+  .msg.u{margin-left:auto;background:var(--moss);color:#fff;border-bottom-right-radius:4px}
+  .msg.a{background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+  .diag{border-left:4px solid var(--bloom);background:#fff6f3;padding:.8rem 1rem;border-radius:8px;margin:.6rem 0}
+  .act{display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem;margin-top:.8rem}
+  .act div{background:var(--mist);border-radius:10px;padding:.6rem;font-size:.88rem}
+  .act b{display:block;color:var(--forest)}
+  .composer{display:flex;gap:.6rem;align-items:center;margin-top:1rem;background:#fff;border:1px solid var(--line);border-radius:14px;padding:.5rem .6rem}
+  .composer input{border:0;flex:1;font:inherit;outline:none}
+  .hist div{padding:.55rem .7rem;border-radius:8px;font-size:.93rem;cursor:pointer}
+  .hist div.on{background:var(--mist);font-weight:600}
+  @media (max-width:860px){.grid2,.hero,.results,.chat{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}.act{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">🌿 Groundwork</div>
+  <nav>
+    <button class="on" data-s="home">Home &amp; Zone</button>
+    <button data-s="plan">Plan a Space</button>
+    <button data-s="results">Recommendations</button>
+    <button data-s="ask">Ask a Gardener</button>
+  </nav>
+  <div class="zonechip">📍 Asheville, NC · Zone 7a</div>
+</header>
+
+<main>
+<!-- HOME -->
+<section class="screen on" id="home">
+  <p class="note">Mockup — click the tabs above to see each screen. Name “Groundwork” is a placeholder.</p>
+  <div class="hero">
+    <div>
+      <h1>Grow what belongs where you live.</h1>
+      <p class="muted" style="font-size:1.1rem">Share your location and a photo of your space. We’ll suggest vegetables, flowers and landscape plants suited to your zone — and show you what it could look like once it’s established.</p>
+      <button class="btn">📍 Use my location</button>
+      <span class="muted" style="margin-left:.8rem">or <a href="#" style="color:var(--moss)">enter a ZIP code</a></span>
+    </div>
+    <div class="loc">
+      <div class="muted" style="font-size:.9rem">Your growing conditions</div>
+      <div class="grid2" style="gap:1rem;margin-top:.6rem">
+        <div><div class="stat">7a</div><div class="muted">USDA hardiness zone<br>(0 to 5 °F winter low)</div></div>
+        <div><div class="stat">Apr 15</div><div class="muted">Avg. last spring frost</div></div>
+        <div><div class="stat">Oct 24</div><div class="muted">Avg. first fall frost</div></div>
+        <div><div class="stat">191</div><div class="muted">Day growing season</div></div>
+      </div>
+      <div style="margin-top:1rem"><span class="pill native">Ecoregion: Blue Ridge</span><span class="pill">Western NC</span></div>
+    </div>
+  </div>
+  <div class="grid3">
+    <div class="card feature"><div class="ic">🥕</div><div><h3>Vegetable gardens</h3><span class="muted">What to grow, when to plant it, and how to lay out your beds.</span></div></div>
+    <div class="card feature"><div class="ic">🌸</div><div><h3>Flowers &amp; landscaping</h3><span class="muted">Borders, shade beds and pollinator gardens, with a native-only option.</span></div></div>
+    <div class="card feature"><div class="ic">🔍</div><div><h3>Ask a gardener</h3><span class="muted">Photograph a struggling plant and get a diagnosis and plan.</span></div></div>
+  </div>
+</section>
+
+<!-- PLAN -->
+<section class="screen" id="plan">
+  <h2>Plan a space</h2>
+  <p class="muted">Tell us about the spot you want to plant.</p>
+  <div class="grid2">
+    <div class="card">
+      <label style="margin-top:0">Photos of the space <span class="muted" style="font-weight:400">(up to 3)</span></label>
+      <div class="drop">
+        <div class="thumb"><i>✕</i></div>
+        <div class="thumb b"><i>✕</i></div>
+        <div class="addslot">＋ Add photo<br><small>1 left</small></div>
+      </div>
+      <label>What kind of garden?</label>
+      <div class="seg"><span>Vegetables</span><span class="on">Flowers &amp; landscape</span><span>Both</span></div>
+      <label>Describe your goal</label>
+      <textarea>A low-maintenance bed along the south side of the house. I'd love color from spring to fall, something for pollinators, and nothing taller than the windows (~4 ft).</textarea>
+    </div>
+    <div class="card">
+      <h3>A few details <span class="muted" style="font-weight:400;font-family:'Source Sans 3'">(optional — we’ll estimate from your photos)</span></h3>
+      <label>Sunlight</label>
+      <div class="seg"><span class="on">Full sun</span><span>Part sun</span><span>Shade</span></div>
+      <label>Approximate size</label>
+      <input type="text" value="20 ft × 4 ft">
+      <label>Maintenance level</label>
+      <select><option>Low — water occasionally, tidy once a season</option></select>
+      <div class="toggle"><div class="sw"></div><div><b>Native plants only</b><br><span class="muted" style="font-size:.9rem">Limit suggestions to species native to the Blue Ridge region</span></div></div>
+      <div style="margin-top:1.4rem;text-align:right"><button class="btn" onclick="go('results')">Get recommendations →</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- RESULTS -->
+<section class="screen" id="results">
+  <h2>Your south-side pollinator bed</h2>
+  <p class="muted">Zone 7a · Full sun · 20 × 4 ft · Native only · From your 2 photos we see well-drained soil sloping gently away from the house.</p>
+  <div class="results">
+    <div>
+      <div class="viz">
+        <svg viewBox="0 0 800 340" width="100%" role="img" aria-label="Illustration of the bed once established">
+          <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dfeaf1"/><stop offset="1" stop-color="#f3f1e6"/></linearGradient></defs>
+          <rect width="800" height="340" fill="url(#sky)"/>
+          <rect x="0" y="40" width="800" height="190" fill="#d9cdb8"/>
+          <rect x="120" y="80" width="110" height="90" fill="#b9c9d4" stroke="#fff" stroke-width="6"/>
+          <rect x="520" y="80" width="110" height="90" fill="#b9c9d4" stroke="#fff" stroke-width="6"/>
+          <rect x="0" y="225" width="800" height="115" fill="#7da36b"/>
+          <path d="M0 230 Q400 205 800 230 L800 290 Q400 275 0 290Z" fill="#6b4f36"/>
+          <!-- shrubs: inkberry -->
+          <g fill="#2f5b3a"><ellipse cx="60" cy="215" rx="55" ry="45"/><ellipse cx="740" cy="215" rx="55" ry="45"/></g>
+          <!-- little bluestem -->
+          <g stroke="#a58f5a" stroke-width="3" fill="none"><path d="M180 260 q-8 -60 -20 -80 M190 260 q0 -70 6 -90 M200 260 q8 -60 22 -78 M560 260 q-8 -60 -20 -80 M570 260 q0 -70 6 -90 M580 260 q8 -60 22 -78"/></g>
+          <!-- coneflower -->
+          <g><g stroke="#4f7a3f" stroke-width="3"><line x1="280" y1="262" x2="276" y2="175"/><line x1="300" y1="262" x2="306" y2="165"/><line x1="320" y1="262" x2="322" y2="180"/><line x1="470" y1="262" x2="468" y2="172"/><line x1="490" y1="262" x2="494" y2="182"/></g>
+          <g fill="#c97a9c"><circle cx="276" cy="175" r="12"/><circle cx="306" cy="165" r="12"/><circle cx="322" cy="180" r="12"/><circle cx="468" cy="172" r="12"/><circle cx="494" cy="182" r="12"/></g>
+          <g fill="#6a3e1f"><circle cx="276" cy="175" r="5"/><circle cx="306" cy="165" r="5"/><circle cx="322" cy="180" r="5"/><circle cx="468" cy="172" r="5"/><circle cx="494" cy="182" r="5"/></g></g>
+          <!-- black-eyed susan -->
+          <g><g fill="#e2b23a"><circle cx="370" cy="205" r="10"/><circle cx="395" cy="195" r="10"/><circle cx="420" cy="208" r="10"/><circle cx="385" cy="222" r="10"/><circle cx="410" cy="225" r="10"/></g>
+          <g fill="#3b2a1c"><circle cx="370" cy="205" r="4"/><circle cx="395" cy="195" r="4"/><circle cx="420" cy="208" r="4"/><circle cx="385" cy="222" r="4"/><circle cx="410" cy="225" r="4"/></g></g>
+          <!-- moss phlox edging -->
+          <g fill="#b48bc9"><ellipse cx="130" cy="268" rx="40" ry="10"/><ellipse cx="250" cy="272" rx="40" ry="10"/><ellipse cx="400" cy="274" rx="45" ry="10"/><ellipse cx="550" cy="272" rx="40" ry="10"/><ellipse cx="670" cy="268" rx="40" ry="10"/></g>
+          <!-- asters -->
+          <g fill="#7f86c9"><circle cx="640" cy="215" r="7"/><circle cx="655" cy="205" r="7"/><circle cx="668" cy="220" r="7"/><circle cx="110" cy="210" r="7"/><circle cx="125" cy="200" r="7"/></g>
+        </svg>
+        <div class="vizbar">
+          <div class="tabs" style="margin:0"><span>Year 1</span><span class="on">Established (yr 3)</span><span>Late summer</span><span>Top-down plan</span></div>
+          <button class="btn sm ghost">↻ Update visual</button>
+        </div>
+      </div>
+
+      <h3 style="margin-top:1.6rem">Recommended plants</h3>
+      <div class="tabs"><span class="on">All 7</span><span>Back row</span><span>Middle</span><span>Edging</span><span>+ Alternatives</span></div>
+
+      <div class="plant"><div class="sw2" style="background:#c97a9c"></div><div><b>Purple Coneflower</b> <i class="muted">Echinacea purpurea</i><br><span class="pill native">Native</span><span class="pill">3 ft</span><span class="pill">Blooms Jun–Aug</span><span class="pill">Drought tolerant</span><div class="meta">Qty 5 · Middle row, 18 in apart · Plant in spring after Apr 15</div></div><button class="btn sm ghost">Remove</button></div>
+      <div class="plant"><div class="sw2" style="background:#e2b23a"></div><div><b>Black-eyed Susan</b> <i class="muted">Rudbeckia fulgida</i><br><span class="pill native">Native</span><span class="pill">2 ft</span><span class="pill">Blooms Jul–Oct</span><div class="meta">Qty 5 · Middle, front of coneflowers</div></div><button class="btn sm ghost">Remove</button></div>
+      <div class="plant"><div class="sw2" style="background:#a58f5a"></div><div><b>Little Bluestem</b> <i class="muted">Schizachyrium scoparium</i><br><span class="pill native">Native</span><span class="pill">3 ft</span><span class="pill">Winter interest</span><div class="meta">Qty 4 · Back row, between windows</div></div><button class="btn sm ghost">Remove</button></div>
+      <div class="plant off"><div class="sw2" style="background:#2f5b3a"></div><div><b>Inkberry Holly</b> <i class="muted">Ilex glabra ‘Compacta’</i><br><span class="pill native">Native</span><span class="pill">4 ft</span><span class="pill">Evergreen</span><div class="meta">Removed by you</div></div><button class="btn sm">Add back</button></div>
+      <div style="display:flex;gap:.6rem;margin-top:.8rem"><input type="text" placeholder="Add a plant you want — e.g. “lavender” — and we’ll check it fits"><button class="btn">Add</button></div>
+    </div>
+
+    <aside class="side card">
+      <h3>My plant list</h3>
+      <div class="sel"><span><b>5</b> Purple Coneflower</span><span><span class="x">−</span> <span class="x">＋</span> <span class="x">✕</span></span></div>
+      <div class="sel"><span><b>5</b> Black-eyed Susan</span><span><span class="x">−</span> <span class="x">＋</span> <span class="x">✕</span></span></div>
+      <div class="sel"><span><b>4</b> Little Bluestem</span><span><span class="x">−</span> <span class="x">＋</span> <span class="x">✕</span></span></div>
+      <div class="sel"><span><b>6</b> Moss Phlox</span><span><span class="x">−</span> <span class="x">＋</span> <span class="x">✕</span></span></div>
+      <div class="sel"><span><b>3</b> Aromatic Aster</span><span><span class="x">−</span> <span class="x">＋</span> <span class="x">✕</span></span></div>
+      <p class="muted" style="font-size:.9rem;margin:.8rem 0">Bloom coverage: Apr → Oct ✓<br>Fits 20 × 4 ft ✓ · Est. cost $140–190</p>
+      <button class="btn" style="width:100%">↻ Re-plan with my changes</button>
+      <button class="btn ghost" style="width:100%;margin-top:.5rem">Save / print plan</button>
+    </aside>
+  </div>
+</section>
+
+<!-- ASK -->
+<section class="screen" id="ask">
+  <h2>Ask a gardener</h2>
+  <div class="chat">
+    <div class="card hist">
+      <button class="btn sm" style="width:100%;margin-bottom:.6rem">＋ New question</button>
+      <div class="on">Hydrangea leaves browning</div>
+      <div>When to plant garlic?</div>
+      <div>Tomatoes splitting</div>
+    </div>
+    <div>
+      <div class="msg u"><div class="thumb" style="width:180px;height:120px;margin-bottom:.5rem;background:linear-gradient(150deg,#6f9a5c,#9a8a4a 50%,#7d5a3a)"></div>My hydrangea’s leaves are getting brown, crispy edges. It’s on the west side of the house.</div>
+      <div class="msg a">
+        <div class="diag"><b>Most likely: leaf scorch from afternoon sun and dry soil</b> <span class="muted">· high confidence</span><br>
+        Browning starts at the leaf margins and there are no spots or rings, which points to water stress rather than disease. Bigleaf hydrangeas struggle with hot west-facing sun in Zone 7a.</div>
+        <div class="act">
+          <div><b>💧 Water</b>More: deep soak 2×/week in summer, mornings</div>
+          <div><b>🍂 Mulch</b>Add 2–3 in. of shredded bark, kept off the stems</div>
+          <div><b>✂️ Prune</b>Don’t prune now; remove only dead leaves</div>
+          <div><b>🧪 Fertilize</b>Not needed. Avoid it while the plant is stressed</div>
+        </div>
+        <p style="margin:.8rem 0 0">Longer term, consider moving it to an east-facing spot in fall, or replacing it with <b>oakleaf hydrangea</b>, a tougher native that handles more sun.</p>
+        <p class="muted" style="font-size:.85rem;margin:.4rem 0 0">Also possible: root damage or fertilizer burn. Send a photo of the base of the plant to rule them out.</p>
+      </div>
+      <div class="composer"><span title="Attach photo" style="font-size:1.3rem;cursor:pointer">📷</span><input placeholder="Ask anything about your garden…"><button class="btn sm">Send</button></div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+function go(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.s===id));scrollTo(0,0)}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.s));
+</script>
+</body>
+</html>
