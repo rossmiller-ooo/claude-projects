@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052310";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052310";
-import * as ai from "./ai.js?v=202612052310";
-import { loadPhoto, shrink } from "./photos.js?v=202612052310";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052310";
+export const APP_VERSION = "202612052332";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052332";
+import * as ai from "./ai.js?v=202612052332";
+import { loadPhoto, shrink } from "./photos.js?v=202612052332";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052332";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -255,7 +255,7 @@ function renderPlanForm() {
 function drawPhotos() {
   const el = $("#photos");
   el.innerHTML = draft.photos.map((ph, i) => `<div class="ph" style="background-image:url('${ph.dataUrl}')"><button type="button" data-i="${i}" aria-label="Remove photo ${i + 1}">✕</button></div>`).join("")
-    + (draft.photos.length < 3 ? `<label class="addph">＋ Add photo<br><small>${3 - draft.photos.length} left</small><input type="file" accept="image/*" multiple></label>` : "");
+    + (draft.photos.length < 3 ? `<label class="addph"><span>＋ Add photo</span><small>${3 - draft.photos.length} left</small><input type="file" accept="image/*" multiple></label>` : "");
   $$("button", el).forEach((b) => b.addEventListener("click", () => { draft.photos.splice(+b.dataset.i, 1); drawPhotos(); }));
   $("input", el)?.addEventListener("change", async (e) => {
     const files = [...e.target.files].slice(0, 3 - draft.photos.length);
