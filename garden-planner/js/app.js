@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052348";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052348";
-import * as ai from "./ai.js?v=202612052348";
-import { loadPhoto, shrink } from "./photos.js?v=202612052348";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052348";
+export const APP_VERSION = "202612052352";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052352";
+import * as ai from "./ai.js?v=202612052352";
+import { loadPhoto, shrink } from "./photos.js?v=202612052352";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052352";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -157,6 +157,32 @@ function route() {
   fn(arg);
 }
 window.addEventListener("hashchange", route);
+
+// ---------- updates ----------
+// GitHub Pages lets the phone reuse its saved copy of the page for 10 minutes, so after a
+// deploy the app would keep running the old version. On open and on every return to the
+// app, ask the server (bypassing the cache) which version is live, and reload into it.
+async function checkForUpdate() {
+  let live;
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) return;
+    live = (await r.json()).version;
+  } catch { return; }
+  if (!live || live <= APP_VERSION) return;
+  if (sessionStorage.getItem("gw.reloadedFor") === live) return; // already tried; don't loop
+  const go = () => { sessionStorage.setItem("gw.reloadedFor", live); location.replace(`${location.pathname}?v=${live}${location.hash}`); };
+  const page = location.hash.replace("#", "").split("/")[0];
+  const busy = !$("#busy").hidden;
+  if (!busy && ["", "home", "settings", "p"].includes(page)) return go();
+  // Mid-task (a plan form or a conversation): offer it instead of losing what's typed.
+  const t = $("#toast");
+  t.innerHTML = `A new version is ready. <button class="linkbtn" id="doupdate" style="color:#fff">Update now</button>`;
+  t.hidden = false; clearTimeout(toastTimer);
+  $("#doupdate").addEventListener("click", go);
+}
+checkForUpdate();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
 $("#zonechip").addEventListener("click", openZoneSheet);
 // Fix city names saved before they came from the ZIP code.
 refreshPlaceName(profile()).then((p) => { if (p) { store.set("profile", p); route(); } }).catch(() => {});
