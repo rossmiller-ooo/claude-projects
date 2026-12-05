@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052341";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052341";
-import * as ai from "./ai.js?v=202612052341";
-import { loadPhoto, shrink } from "./photos.js?v=202612052341";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052341";
+export const APP_VERSION = "202612052348";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052348";
+import * as ai from "./ai.js?v=202612052348";
+import { loadPhoto, shrink } from "./photos.js?v=202612052348";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052348";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -190,13 +190,7 @@ function locationCard(p) {
       </div>
       ${extra ? `<p class="small muted" style="margin:.6rem 0 0">${extra}</p>` : ""}
       ${missing ? `<p class="small" id="climatemsg" style="margin:.4rem 0 0">Frost dates didn't load${p.climateError ? ` (${esc(p.climateError)})` : ""}. <button class="linkbtn" id="retryclimate">Retry</button></p>` : ""}
-      <p class="small muted" style="margin:.8rem 0 0">Zone: ${esc(p.zoneSource)}. Frost dates: average of 1991–2020.
-        <button class="linkbtn" id="changeloc">Change location</button></p>
-      <div id="relocate" hidden>
-        <button class="btn sm" id="useloc" style="margin-top:.6rem">📍 Use my location</button>
-        <form class="zipform" id="zipform"><input type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code" required><button class="btn sm ghost" type="submit">Go</button></form>
-        <p class="small muted" id="locmsg"></p>
-      </div>
+      <p class="small muted" style="margin:.8rem 0 0">Zone: ${esc(p.zoneSource)}. Frost dates: average of 1991–2020.</p>
     </div>`;
 }
 
@@ -209,8 +203,10 @@ function renderHome() {
       <div>
         <h1>Grow what belongs where you live.</h1>
         <p class="lead muted">Share a photo of a spot in your yard and what you'd like from it. You'll get vegetables, flowers or landscape plants suited to your zone, and a picture of how it could look once it's grown in.</p>
-        <a class="btn" href="#plan">🌱 Plan a space</a>
-        <a class="btn" href="#ask" style="margin-left:.4rem">💬 Ask a question</a>
+        <div class="bigbtns">
+          <a class="bigbtn" href="#plan"><span class="ic">🌱</span><span>Plan a space</span></a>
+          <a class="bigbtn" href="#ask"><span class="ic">💬</span><span>Ask a question</span></a>
+        </div>
       </div>
       ${locationCard(p)}
     </section>
@@ -247,7 +243,6 @@ function wireLocation() {
   };
   $("#retryclimate")?.addEventListener("click", () => retry(false));
   if ($("#retryclimate") && !climateAutoTried) { climateAutoTried = true; retry(true); }
-  $("#changeloc")?.addEventListener("click", () => { $("#relocate").hidden = false; $("#changeloc").hidden = true; });
   $("#useloc")?.addEventListener("click", async () => {
     msg().textContent = "Asking your browser for your location…";
     try { await done(await getBrowserPosition()); } catch (e) { msg().textContent = e.message; }
