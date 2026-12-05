@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052332";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate } from "./zone.js?v=202612052332";
-import * as ai from "./ai.js?v=202612052332";
-import { loadPhoto, shrink } from "./photos.js?v=202612052332";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052332";
+export const APP_VERSION = "202612052341";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052341";
+import * as ai from "./ai.js?v=202612052341";
+import { loadPhoto, shrink } from "./photos.js?v=202612052341";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052341";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -85,7 +85,66 @@ function updateChrome(route) {
   $$(".tabs-nav a").forEach((a) => a.classList.toggle("on", a.dataset.nav === route));
   const p = profile();
   const chip = $("#zonechip");
-  if (p) { chip.hidden = false; chip.textContent = `📍 ${placeLabel(p)} · Zone ${p.zone}`; } else chip.hidden = true;
+  if (p) { chip.hidden = false; chip.textContent = `📍 ${cityLabel(p)}`; chip.setAttribute("aria-label", `${cityLabel(p)}: hardiness zone ${p.zone}. Tap for details.`); } else chip.hidden = true;
+}
+
+const cityLabel = (p) => p.city || (p.zip ? `ZIP ${p.zip}` : "Your location");
+
+// What a zone means, in plain words, by zone number.
+function zoneMeaning(zone) {
+  const n = parseInt(zone, 10);
+  if (n <= 3) return "Very cold winters, often below −30 °F. Stick to the hardiest perennials, shrubs and trees, and plan vegetables around a short season.";
+  if (n <= 5) return "Cold winters, roughly −30 to −10 °F. Perennials need to be rated for your zone or colder; tender plants are grown as annuals.";
+  if (n <= 7) return "Moderate winters, roughly −10 to 10 °F. A wide range of plants do well, though many Mediterranean herbs and evergreen shrubs need a sheltered spot.";
+  if (n <= 9) return "Mild winters, roughly 10 to 30 °F. A long growing season, often with two vegetable seasons a year; tropical plants need protection on cold nights.";
+  if (n <= 11) return "Very mild winters, roughly 30 to 50 °F, and frost is rare. Many plants grown as annuals elsewhere live for years here, and cool-season vegetables grow through winter.";
+  return "Tropical: it essentially never gets cold. Heat- and humidity-loving plants thrive; plants that need winter chill struggle.";
+}
+
+function openZoneSheet() {
+  const p = profile();
+  const dlg = $("#zonesheet");
+  if (!p || !dlg) return;
+  const frost = p.frostFree ? "Frost is rare here" : p.lastFrost ? `Last frost around <b>${esc(p.lastFrost)}</b>, first frost around <b>${esc(p.firstFrost)}</b>${p.seasonDays ? ` (${p.seasonDays} frost-free days)` : ""}` : "Frost dates haven't loaded yet";
+  dlg.innerHTML = h`
+    <div class="sheet-body">
+      <button class="sheet-x" type="button" aria-label="Close">✕</button>
+      <div class="muted small">📍 ${esc([p.city, p.stateCode || p.state].filter(Boolean).join(", ") || cityLabel(p))}${p.zip ? ` · ${esc(p.zip)}` : ""}</div>
+      <h2 id="zonesheet-title" style="margin:.2rem 0 .3rem">Hardiness zone ${esc(p.zone)}</h2>
+      <p class="muted small" style="margin:0 0 .8rem">Average coldest winter night: ${esc(p.zoneRange || "unknown")}</p>
+      <p>${zoneMeaning(p.zone)}</p>
+      <p class="small">${frost}.</p>
+      <details class="small"><summary>What do zones mean?</summary>
+        <p style="margin:.5rem 0">Zones come from the average coldest night of the year (${esc(p.zoneSource)}). A plant labeled "hardy to zone ${esc(String(parseInt(p.zone, 10)))}" or a lower number should survive winters here. Lower numbers are colder.</p>
+        <p style="margin:0">Zones only measure winter cold. They don't account for summer heat, fog or rainfall, so recommendations also take your local climate into account.</p>
+      </details>
+      <hr style="border:0;border-top:1px solid var(--line);margin:1rem 0">
+      <div class="label" style="margin-top:0">Wrong place?</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+        <button class="btn sm" type="button" id="sheet-useloc">📍 Use my location</button>
+        <form id="sheet-zip" style="display:flex;gap:.4rem"><input type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code" required style="width:7.5rem"><button class="btn sm ghost" type="submit">Go</button></form>
+      </div>
+      <p class="small muted" id="sheet-msg" style="margin:.5rem 0 0">On a plane or VPN, "Use my location" can be far off. A ZIP code is more reliable.</p>
+    </div>`;
+  const msg = $("#sheet-msg", dlg);
+  const set = async (args) => { if (await setLocation(args, msg)) { dlg.close(); toast(`Location set to ${cityLabel(profile())}.`); } };
+  $(".sheet-x", dlg).addEventListener("click", () => dlg.close());
+  $("#sheet-useloc", dlg).addEventListener("click", async () => {
+    msg.textContent = "Asking for your location…";
+    try { await set(await getBrowserPosition()); } catch (e) { msg.textContent = e.message; }
+  });
+  $("#sheet-zip", dlg).addEventListener("submit", (e) => { e.preventDefault(); set({ zip: $("input", e.target).value.trim() }); });
+  dlg.showModal();
+}
+
+// Looks up a location and saves it. Reports progress and errors in msgEl.
+async function setLocation(args, msgEl) {
+  msgEl.textContent = "Looking up your zone and frost dates…";
+  try {
+    store.set("profile", await buildProfile(args));
+    route();
+    return true;
+  } catch (e) { msgEl.textContent = e.message; return false; }
 }
 
 // ---------- router ----------
@@ -98,6 +157,10 @@ function route() {
   fn(arg);
 }
 window.addEventListener("hashchange", route);
+$("#zonechip").addEventListener("click", openZoneSheet);
+// Fix city names saved before they came from the ZIP code.
+refreshPlaceName(profile()).then((p) => { if (p) { store.set("profile", p); route(); } }).catch(() => {});
+$("#zonesheet").addEventListener("click", (e) => { if (e.target.id === "zonesheet") e.target.close(); }); // tap outside to close
 
 // ---------- home ----------
 function keyBanner() {
@@ -170,14 +233,7 @@ function planCard(rec) {
 let climateAutoTried = false;
 function wireLocation() {
   const msg = () => $("#locmsg");
-  const done = async (fnArgs) => {
-    msg().textContent = "Looking up your zone and frost dates…";
-    try {
-      const p = await buildProfile(fnArgs);
-      store.set("profile", p);
-      route();
-    } catch (e) { msg().textContent = e.message; }
-  };
+  const done = (fnArgs) => setLocation(fnArgs, msg());
   const retry = async (auto) => {
     const p = profile(), m = $("#climatemsg");
     if (!p || !m) return;

@@ -44,6 +44,23 @@ async function reverseGeocode(lat, lon) {
   }
 }
 
+// Postal place name for a US ZIP (e.g. 94619 → Oakland, CA), from api.zippopotam.us.
+async function placeForZip(zip) {
+  try {
+    const d = await getJSON(`https://api.zippopotam.us/us/${encodeURIComponent(zip.slice(0, 5))}`);
+    const pl = d?.places?.[0];
+    if (!pl) return null;
+    return { city: pl["place name"], state: pl.state, stateCode: pl["state abbreviation"], lat: +pl.latitude, lon: +pl.longitude };
+  } catch { return null; }
+}
+
+// For profiles saved before city names came from the ZIP code.
+export async function refreshPlaceName(p) {
+  if (!p?.zip || (p.country && p.country !== "US") || p.nameFromZip) return null;
+  const zp = await placeForZip(p.zip);
+  return zp ? { ...p, city: zp.city, state: zp.state, stateCode: zp.stateCode, nameFromZip: true } : null;
+}
+
 async function usdaZoneForZip(zip) {
   const d = await getJSON(`https://phzmapi.org/${encodeURIComponent(zip)}.json`);
   if (!d || !d.zone) throw new Error("No zone found for that ZIP code.");
@@ -149,15 +166,19 @@ export async function refreshClimate(p) {
 // rather than failing the whole lookup.
 export async function buildProfile({ lat, lon, zip }) {
   let zoneInfo = null;
+  let zp = null;
   if (zip) {
-    zoneInfo = await usdaZoneForZip(zip); // throws a readable error for bad ZIPs
-    lat = zoneInfo.lat; lon = zoneInfo.lon;
+    [zoneInfo, zp] = await Promise.all([usdaZoneForZip(zip), placeForZip(zip)]); // bad ZIPs throw a readable error
+    lat = zoneInfo.lat ?? zp?.lat; lon = zoneInfo.lon ?? zp?.lon;
     if (lat == null) throw new Error("Couldn't place that ZIP code on the map.");
   }
   const [place, climate] = await Promise.all([
     reverseGeocode(lat, lon),
     climateFor(lat, lon).catch((e) => ({ error: e.message || "couldn't load" })),
   ]);
+  // The ZIP code's postal name is the most reliable city name in the US.
+  if (!zp && place.country === "US" && place.zip) zp = await placeForZip(place.zip);
+  if (zp) Object.assign(place, { city: zp.city, state: zp.state, stateCode: zp.stateCode });
   const climateError = climate?.error || "";
   if (!zoneInfo && place.country === "US" && place.zip) {
     zoneInfo = await usdaZoneForZip(place.zip.slice(0, 5)).catch(() => null);
@@ -179,6 +200,7 @@ export async function buildProfile({ lat, lon, zip }) {
     seasonDays: climate?.seasonDays ?? null,
     frostFree: climate?.frostFree ?? false,
     climateError,
+    nameFromZip: !!zp,
     updated: new Date().toISOString(),
   };
 }

@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=202612052332">
+<link rel="stylesheet" href="css/style.css?v=202612052341">
 </head>
 <body>
 <header class="top">
@@ -25,7 +25,7 @@
     <a href="#ask" data-nav="ask"><span class="ic" aria-hidden="true">💬</span><span>Ask a gardener</span></a>
     <a href="#settings" data-nav="settings"><span class="ic" aria-hidden="true">⚙️</span><span>Settings</span></a>
   </nav>
-  <a class="zonechip" href="#home" id="zonechip" hidden></a>
+  <button class="zonechip" type="button" id="zonechip" hidden></button>
 </header>
 
 <main id="app" tabindex="-1"></main>
@@ -38,7 +38,8 @@
   </div>
 </div>
 <div class="toast" id="toast" role="alert" hidden></div>
+<dialog class="sheet" id="zonesheet" aria-labelledby="zonesheet-title"></dialog>
 
-<script type="module" src="js/app.js?v=202612052332"></script>
+<script type="module" src="js/app.js?v=202612052341"></script>
 </body>
 </html>
