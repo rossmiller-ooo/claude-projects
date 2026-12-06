@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612052352";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612052352";
-import * as ai from "./ai.js?v=202612052352";
-import { loadPhoto, shrink } from "./photos.js?v=202612052352";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612052352";
+export const APP_VERSION = "202612060301";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612060301";
+import * as ai from "./ai.js?v=202612060301";
+import { loadPhoto, shrink } from "./photos.js?v=202612060301";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612060301";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -125,6 +125,7 @@ function openZoneSheet() {
         <form id="sheet-zip" style="display:flex;gap:.4rem"><input type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code" required style="width:7.5rem"><button class="btn sm ghost" type="submit">Go</button></form>
       </div>
       <p class="small muted" id="sheet-msg" style="margin:.5rem 0 0">On a plane or VPN, "Use my location" can be far off. A ZIP code is more reliable.</p>
+      <p class="small muted" style="margin:1rem 0 0;font-size:.78rem">Sources: zone ${p.zoneSource?.startsWith("USDA") ? `from the ${esc(p.zoneSource)}` : esc(p.zoneSource || "")}; frost dates averaged over 1991–2020.</p>
     </div>`;
   const msg = $("#sheet-msg", dlg);
   const set = async (args) => { if (await setLocation(args, msg)) { dlg.close(); toast(`Location set to ${cityLabel(profile())}.`); } };
@@ -216,7 +217,6 @@ function locationCard(p) {
       </div>
       ${extra ? `<p class="small muted" style="margin:.6rem 0 0">${extra}</p>` : ""}
       ${missing ? `<p class="small" id="climatemsg" style="margin:.4rem 0 0">Frost dates didn't load${p.climateError ? ` (${esc(p.climateError)})` : ""}. <button class="linkbtn" id="retryclimate">Retry</button></p>` : ""}
-      <p class="small muted" style="margin:.8rem 0 0">Zone: ${esc(p.zoneSource)}. Frost dates: average of 1991–2020.</p>
     </div>`;
 }
 
