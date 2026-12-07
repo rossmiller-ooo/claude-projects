@@ -211,3 +211,8 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--sage);border-col
 .bigbtn:hover{background:var(--moss-dk)}
 .bigbtn:active{transform:scale(.98)}
 @media (max-width:860px){.bigbtn{max-height:none}}
+/* Plans with several beds */
+.bedgroup{margin-bottom:1.1rem}
+.bedgroup h3{margin:.2rem 0 .6rem}
+.bedpick{display:inline-flex;align-items:center;gap:.4rem;margin:.4rem 0 0;font-size:.9rem;color:var(--muted)}
+.bedpick select{font:inherit;color:var(--ink);padding:.25rem .5rem;border:1px solid var(--line);border-radius:8px;background:#fff;min-height:32px}

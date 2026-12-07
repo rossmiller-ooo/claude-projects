@@ -1,6 +1,6 @@
 // All calls to Claude. The API key lives only in this browser (localStorage).
-import { Anthropic } from "../vendor/anthropic-sdk.js?v=202612060301";
-import { profileForPrompt } from "./zone.js?v=202612060301";
+import { Anthropic } from "../vendor/anthropic-sdk.js?v=202612072105";
+import { profileForPrompt } from "./zone.js?v=202612072105";
 
 const MODEL = "claude-opus-5-5";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -187,6 +187,7 @@ const PLANT = obj({
   height_ft: num,
   spread_ft: num,
   quantity: int,
+  bed: str,
   row: en("back", "middle", "front", "edge"),
   spacing_in: int,
   bloom_months: arr(int),
@@ -207,6 +208,20 @@ const PLANT = obj({
 
 const POINT = obj({ x: int, y: int });
 
+const BED = obj({
+  id: str,
+  name: str,
+  kind: en("in_ground", "raised_wood", "stock_tank", "stone", "brick", "container", "other"),
+  shape: en("rectangle", "oval", "round"),
+  x_ft: num, y_ft: num, width_ft: num, depth_ft: num, height_ft: num,
+  existing: str,
+  photo: obj({
+    visible: bool,
+    back_left: POINT, back_right: POINT, front_right: POINT, front_left: POINT,
+    px_per_ft_back: num, px_per_ft_front: num,
+  }),
+});
+
 const SCENE = obj({
   backdrop: en("house_wall", "fence", "hedge", "open_lawn", "woods", "garden_wall"),
   backdrop_material: en("siding", "brick", "stucco", "stone", "wood", "vinyl", "none"),
@@ -222,14 +237,9 @@ const SCENE = obj({
   sky_visible: bool,
   features: arr(obj({
     kind: en("tree", "shrub", "boulder", "downspout", "ac_unit", "steps", "spigot", "birdbath", "trellis", "lamp_post", "mailbox", "fence_post"),
-    x_pct: num, size_ft: num, keep: bool, color: str,
+    bed: str, x_pct: num, size_ft: num, keep: bool, color: str,
   })),
-  photo_overlay: obj({
-    usable: bool,
-    photo_index: int,
-    bed_back_left: POINT, bed_back_right: POINT, bed_front_right: POINT, bed_front_left: POINT,
-    px_per_ft_back: num, px_per_ft_front: num,
-  }),
+  photo_overlay: obj({ usable: bool, photo_index: int }),
 });
 
 const CAL = arr(obj({ when: str, task: str }));
@@ -244,6 +254,7 @@ const PLAN = obj({
     soil: str,
     width_ft: num,
     depth_ft: num,
+    beds: arr(BED),
     scene: SCENE,
   }),
   plants: arr(PLANT),
@@ -281,8 +292,9 @@ Write plainly for a home gardener: short sentences, no jargon without a quick ex
 
 const PLANT_RULES = `Plant fields:
 - id: short kebab-case id, unique in the plan (e.g. "purple-coneflower").
-- quantity: how many to buy so the plan fills the space at mature size (use spread_ft and the bed size).
-- row: "back" for the tallest plants (against the wall/fence, or the north side of an open vegetable bed), "middle", "front", and "edge" for low edging. Keep plants that would block windows below the sill.
+- bed: the id of the bed it goes in (from site.beds). If the same plant goes in more than one bed, list it once per bed with its own id (e.g. "lettuce-tank-1", "lettuce-tank-2") and the quantity for that bed.
+- quantity: how many to buy so the plan fills its bed at mature size (use spread_ft and that bed's size, leaving room for anything already growing in it).
+- row: position within its bed. "back" for the tallest plants (the side nearest the wall/fence, or the north side of an open vegetable bed), "middle", "front", and "edge" for low edging. Keep plants that would block windows below the sill.
 - bloom_months: month numbers (1-12) when it flowers. For edibles, the months the crop is visible and ready (ripe tomatoes, squash, pea pods); [] for plants grown only for foliage.
 - flower_color and foliage_color: realistic hex colours (#rrggbb) used to draw the plant; flower_color "" if the flowers are insignificant. For edibles, flower_color is the colour of the visible crop (red tomatoes, yellow squash) or "" for leafy crops.
 - form: the drawing shape. upright = stems topped with flowers (coneflower, phlox); mound = rounded clump (catmint, hosta-like, bush beans, peppers); spike = flower spikes (salvia, lavender, liatris); grass = arching grass blades; groundcover = low mat; vine = climbs a support (cucumbers, peas, clematis); shrub; tree; rosette = leafy head (lettuce, kale, chard); staked = caged or staked crop (tomatoes); stalk = tall single stalks (corn, sunflowers, hollyhock); bulb = strappy leaves with a flower (tulips, alliums, garlic, onions).
@@ -292,12 +304,23 @@ const PLANT_RULES = `Plant fields:
 - pet_safe: false if toxic to dogs or cats (ASPCA). deer_resistant: true only if deer usually leave it alone.
 - cost_each_usd: typical US garden-centre price for the size you'd buy (seed packets count as one item).`;
 
-const SCENE_RULES = `Scene fields (used to draw an illustration of this exact space; match the photos as closely as you can):
-- backdrop: what is behind the bed as seen in the photos. backdrop_material and colours (#rrggbb) should match the photo. backdrop_height_ft: visible height of that wall/fence/hedge (0 for open_lawn).
-- windows and doors: positions measured across the bed from the left edge as a percentage of its width (0-100), with sill height and window height in feet.
-- ground_in_front, bed_edge, soil_color, lawn_color: what you see in the photos.
-- features: existing things to keep in the picture (trees, shrubs, downspouts, AC units, steps...). x_pct across the bed, size_ft roughly their height, keep=false if you suggest removing it.
-- photo_overlay: lets the app draw the new plants on top of one of the gardener's photos. Choose the photo that shows the planting area most clearly from the front (photo_index is 0-based). Give the four corners of the ground area to be planted as absolute pixel coordinates in that photo (sizes are given next to each photo; origin is the top-left). px_per_ft_back and px_per_ft_front: about how many pixels one foot of height spans at the back and the front edge of the bed (use doors ~6.7 ft, siding courses, bricks, fence boards, people or tools as references). If the area isn't clearly visible from a usable angle, set usable=false and fill the rest with zeros.`;
+const SCENE_RULES = `Site and beds (used to draw this exact space; match the photos as closely as you can):
+- Picture the space as seen standing in front of it, facing the backdrop (wall, fence or hedge). "Left", "right", "back" (nearest the backdrop) and "front" always mean this view, even when a photo was taken from another angle.
+- site.width_ft: the whole space from left to right; site.depth_ft: from the backdrop to the front edge of the nearest bed.
+- site.beds: one entry for EACH separate planting area. Separate stock tanks, raised beds, containers or borders split by a path are separate beds; never merge them into one long bed. A single border is one bed.
+  - id: short kebab-case ("tank-1"); name: what the gardener would call it ("Tank 1, nearest the gate"). Number beds left to right.
+  - kind and shape: what it is (stock_tank, raised_wood, in_ground...); oval for oval stock tanks, round for round tubs or pots.
+  - x_ft: distance from the left edge of the space to the bed's left side; y_ft: distance from the backdrop to the bed's back side; width_ft (left-right) and depth_ft (back-front) are the bed's own size seen from the front view. A tank whose long side points away from the fence is narrow and deep in this view. Keep the real gaps between beds.
+  - height_ft: how far the soil sits above the ground (0 for in-ground beds; about 2 for most stock tanks).
+  - existing: anything already growing in the bed that stays (e.g. "dwarf Meyer lemon at the back"), or "". Leave room for it, and also add it to scene.features with that bed's id.
+  - photo: where the bed is in the photo chosen for scene.photo_overlay: its back-left, back-right, front-right and front-left corners (as defined above) in absolute pixels (sizes are given next to each photo; origin top-left). For oval or round beds give the corners of the box around it. px_per_ft_back and px_per_ft_front: about how many pixels one foot of height spans at the bed's back and front (use doors ~6.7 ft, siding courses, bricks, fence boards, a standard 2 ft stock tank, people or tools as references). visible=false and zeros if the bed isn't in that photo.
+
+Scene fields:
+- backdrop: what is behind the beds as seen in the photos. backdrop_material and colours (#rrggbb) should match the photo. backdrop_height_ft: visible height of that wall/fence/hedge (0 for open_lawn).
+- windows and doors: positions measured across the whole space from the left edge as a percentage of site.width_ft (0-100), with sill height and window height in feet.
+- ground_in_front (the ground between and around the beds), bed_edge (edging of in-ground beds), soil_color, lawn_color: what you see in the photos.
+- features: existing things to keep in the picture (trees, shrubs, downspouts, AC units, steps...). bed: the id of the bed it grows in, or "" if it isn't in a bed. x_pct: across that bed (0-100), or across the whole space if bed is "". size_ft roughly its height, keep=false if you suggest removing it.
+- photo_overlay: lets the app draw the new plants on top of one of the gardener's photos. photo_index (0-based) is the photo that shows the beds most clearly; each bed's photo field locates it there. usable=false if no photo shows them well enough.`;
 
 function photoBlocks(photos) {
   const out = [];
@@ -348,8 +371,9 @@ ${SCENE_RULES}` },
 }
 
 function planForPrompt(plan) {
-  const site = { ...plan.site, scene: undefined };
-  return JSON.stringify({ title: plan.title, site, native_region: plan.native_region, plants: plan.plants.map(({ id, common_name, latin_name, quantity, row, height_ft, spread_ft, bloom_months }) => ({ id, common_name, latin_name, quantity, row, height_ft, spread_ft, bloom_months })) });
+  const beds = (plan.site.beds || []).map(({ photo, ...b }) => b);
+  const site = { ...plan.site, scene: undefined, beds };
+  return JSON.stringify({ title: plan.title, site, native_region: plan.native_region, plants: plan.plants.map(({ id, common_name, latin_name, quantity, bed, row, height_ft, spread_ft, bloom_months }) => ({ id, common_name, latin_name, quantity, bed, row, height_ft, spread_ft, bloom_months })) });
 }
 
 export async function checkPlant(input, plan, name) {
@@ -359,7 +383,7 @@ The current plan (JSON): ${planForPrompt(plan)}
 
 The gardener wants to add: """${name}"""
 Decide whether it suits this location and this space. verdict: good (fits well), caution (can work, with care) or poor (wrong zone, light, size, invasive, or breaks the native-only rule). reason: one or two sentences.
-Fill plant with the closest real plant to what they asked for, sized to fit the plan (quantity for this space, a sensible row).
+Fill plant with the closest real plant to what they asked for, sized to fit the plan: choose the bed (an id from site.beds) where it fits best, a quantity for that bed and a sensible row.
 better_option: if the verdict is not good, name a better plant for the same purpose; otherwise "".
 
 ${PLANT_RULES}`;
@@ -373,7 +397,7 @@ The gardener has edited the plan. Their current plant list is final: keep every 
 Current plan (JSON): ${planForPrompt(plan)}
 Plants they removed (don't add these back): ${removed.length ? removed.join(", ") : "none"}.
 
-Rebalance the design around their choices: you may add at most 2 new plants to fill gaps (bloom time, height, empty space), fix rows so tall plants are behind short ones, and refresh the alternatives, calendar and tips. Return the full plant list.
+Rebalance the design around their choices: you may add at most 2 new plants to fill gaps (bloom time, height, empty space), keep each plant's bed unless it clearly belongs elsewhere (bed must be an id from site.beds), fix rows so tall plants are behind short ones, and refresh the alternatives, calendar and tips. Return the full plant list.
 summary: 2-3 sentences saying what you changed and why.
 
 ${PLANT_RULES}`;

@@ -1,8 +1,8 @@
-export const APP_VERSION = "202612060301";
-import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612060301";
-import * as ai from "./ai.js?v=202612060301";
-import { loadPhoto, shrink } from "./photos.js?v=202612060301";
-import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc } from "./scene.js?v=202612060301";
+export const APP_VERSION = "202612072105";
+import { getBrowserPosition, buildProfile, placeLabel, refreshClimate, refreshPlaceName } from "./zone.js?v=202612072105";
+import * as ai from "./ai.js?v=202612072105";
+import { loadPhoto, shrink } from "./photos.js?v=202612072105";
+import { illustrationSvg, photoOverlaySvg, planSvg, SEASONS, esc, bedsOf, bedOf, hasPhotoOverlay, shortName } from "./scene.js?v=202612072105";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -379,6 +379,15 @@ function normalizePlan(plan) {
     p.quantity = Math.max(0, Math.round(+p.quantity || 1));
   }
   plan.plants.forEach((p) => { if (p.quantity < 1) p.quantity = 1; });
+  assignBeds(plan);
+}
+
+// Every plant belongs to a bed the plan has (Claude sometimes uses a bed's name instead of its id).
+function assignBeds(plan) {
+  if (!plan.site) return;
+  const beds = bedsOf(plan);
+  const find = (v) => { const k = String(v || "").toLowerCase(); return beds.find((b) => b.id.toLowerCase() === k) || beds.find((b) => b.name.toLowerCase() === k || shortName(b.name).toLowerCase() === k); };
+  for (const p of [...plan.plants, ...(plan.alternatives || [])]) p.bed = (find(p.bed) || beds[0]).id;
 }
 
 function peakSeason(plan) {
@@ -395,12 +404,14 @@ function renderResults(id) {
   if (!rec) { app.innerHTML = `<p>That plan isn't saved on this device. <a href="#home">Back home</a></p>`; return; }
   const { plan } = rec;
   const inp = rec.input;
+  const beds = bedsOf(plan);
+  const multi = beds.length > 1;
   const active = plan.plants.filter((p) => p.quantity > 0);
   const off = plan.plants.filter((p) => p.quantity === 0);
   const facts = [
     inp.profile ? `Zone ${esc(inp.profile.zone)}` : "",
     esc(cap(plan.site.sun)),
-    `${fmt(plan.site.width_ft)} × ${fmt(plan.site.depth_ft)} ft`,
+    beds.length > 1 ? `${beds.length} beds` : `${fmt(beds[0].w)} × ${fmt(beds[0].d)} ft`,
     inp.nativeOnly ? "Native only" : "",
   ].filter(Boolean).join(" · ");
 
@@ -418,7 +429,7 @@ function renderResults(id) {
           <div class="viz-bar">
             <div class="seg sm" id="vmode">
               <button data-v="illustration">Illustration</button>
-              <button data-v="photo" ${plan.site.scene.photo_overlay?.usable && rec.photos?.length ? "" : "disabled title=\"No photo was clear enough to draw on\""}>On your photo</button>
+              <button data-v="photo" ${hasPhotoOverlay(plan) && rec.photos?.length ? "" : "disabled title=\"No photo was clear enough to draw on\""}>On your photo</button>
               <button data-v="plan">Layout</button>
             </div>
             <div class="seg sm" id="vseason">${Object.entries(SEASONS).map(([k, v]) => `<button data-v="${k}">${v.label}</button>`).join("")}</div>
@@ -428,7 +439,9 @@ function renderResults(id) {
 
         <section>
           <h2>Your plants</h2>
-          <div id="plants">${active.map((p) => plantRow(p, false)).join("")}${off.map((p) => plantRow(p, true)).join("")}</div>
+          <div id="plants">${multi
+            ? beds.map((b) => { const mine = active.filter((p) => bedOf(beds, p) === b); return h`<div class="bedgroup"><h3>${esc(b.name)} <span class="muted small">${fmt(b.w)} × ${fmt(b.d)} ft</span></h3>${b.existing ? `<p class="muted small" style="margin:-.3rem 0 .6rem">Already growing: ${esc(b.existing)}</p>` : ""}${mine.map((p) => plantRow(p, false, beds)).join("") || '<p class="muted small">Nothing planned here yet.</p>'}</div>`; }).join("")
+            : active.map((p) => plantRow(p, false, beds)).join("")}${off.length ? `${multi ? '<h3 style="margin-top:1rem">Removed</h3>' : ""}${off.map((p) => plantRow(p, true, beds)).join("")}` : ""}</div>
           <div class="card noprint" style="margin-top:1rem">
             <h3>Add a plant you want</h3>
             <form class="addrow" id="addform"><input type="text" id="addname" placeholder="e.g. lavender, blueberries, a Japanese maple" aria-label="Plant to add" required><button class="btn" type="submit">Check</button></form>
@@ -445,7 +458,7 @@ function renderResults(id) {
 
       <aside class="side card">
         <h3>Plant list</h3>
-        ${active.map((p) => `<div class="sel"><span><b>${p.quantity}</b> ${esc(p.common_name)}</span>${p.native ? '<span class="pill native">Native</span>' : ""}</div>`).join("") || '<p class="muted">No plants yet.</p>'}
+        ${active.map((p) => `<div class="sel"><span><b>${p.quantity}</b> ${esc(p.common_name)}${multi ? ` <span class="muted small">· ${esc(shortName(bedOf(beds, p).name))}</span>` : ""}</span>${p.native ? '<span class="pill native">Native</span>' : ""}</div>`).join("") || '<p class="muted">No plants yet.</p>'}
         <div class="label small">Bloom &amp; harvest through the year</div>
         ${monthsBar(active)}
         <p class="small muted" style="margin:.8rem 0">${summaryLine(active, plan)}</p>
@@ -464,6 +477,13 @@ function renderResults(id) {
   seg("#vmode", "mode"); seg("#vseason", "season"); seg("#vmat", "maturity");
 
   $$("[data-act]", app).forEach((b) => b.addEventListener("click", () => plantAction(rec, b.dataset.act, b.dataset.id)));
+  $$("select[data-bed]", app).forEach((sel) => sel.addEventListener("change", () => {
+    const p = plan.plants.find((x) => x.id === sel.dataset.bed);
+    if (!p) return;
+    p.bed = sel.value; rec.dirty = true; putPlan(rec);
+    const y = window.scrollY; renderResults(rec.id); window.scrollTo(0, y);
+    toast(`Moved ${p.common_name} to ${shortName(bedOf(beds, p).name)}.`);
+  }));
   $("#addform").addEventListener("submit", (e) => { e.preventDefault(); checkNew(rec, $("#addname").value.trim()); });
   $("#replan").addEventListener("click", () => doReplan(rec));
   $("#delplan").addEventListener("click", () => { if (confirm("Delete this plan from this device?")) { savePlans(plans().filter((p) => p.id !== rec.id)); location.hash = "#home"; } });
@@ -497,7 +517,10 @@ function monthRange(ms) {
   return runs.map(([a, b]) => (a === b ? MONTH_NAMES[a - 1] : `${MONTH_NAMES[a - 1]}–${MONTH_NAMES[b - 1]}`)).join(", ");
 }
 
-function plantRow(p, off) {
+function plantRow(p, off, beds) {
+  const bedPick = !off && beds.length > 1
+    ? `<label class="bedpick">In <select data-bed="${esc(p.id)}" aria-label="Bed for ${esc(p.common_name)}">${beds.map((b) => `<option value="${esc(b.id)}"${bedOf(beds, p) === b ? " selected" : ""}>${esc(shortName(b.name))}</option>`).join("")}</select></label>`
+    : "";
   return h`
     <div class="plant ${off ? "off" : ""}">
       <div class="swatch" style="background:${plantColor(p)}"></div>
@@ -505,6 +528,7 @@ function plantRow(p, off) {
         <b>${esc(p.common_name)}</b> <i class="muted">${esc(p.latin_name)}</i><br>
         ${plantTags(p)}
         <div class="meta">${off ? "Removed from your plan" : `${cap(p.row)} row · ${p.spacing_in}" apart · ${esc(p.plant_when)}`}</div>
+        ${bedPick}
         ${off ? "" : h`<details><summary>Why it's here &amp; care</summary>
           <p class="why">${esc(p.why)}</p><p class="why"><b>Care:</b> ${esc(p.care)}</p>${p.harvest ? `<p class="why"><b>Harvest:</b> ${esc(p.harvest)}</p>` : ""}</details>`}
       </div>
@@ -557,7 +581,7 @@ function drawStage(rec) {
       const { svg, legend: items } = planSvg(rec.plan, opts);
       stage.innerHTML = svg;
       legend.hidden = false;
-      legend.innerHTML = items.map((it) => `<span><i style="background:${it.color}"></i><b>${it.n}</b> ${esc(it.name)} ×${it.qty}</span>`).join("");
+      legend.innerHTML = items.map((it) => `<span><i style="background:${it.color}"></i><b>${it.n}</b> ${esc(it.name)} ×${it.qty}${it.bed ? ` <span class="muted">(${esc(it.bed)})</span>` : ""}</span>`).join("");
       return;
     }
     stage.innerHTML = illustrationSvg(rec.plan, opts);
@@ -596,6 +620,7 @@ async function checkNew(rec, name) {
   try {
     const res = await ai.checkPlant(rec.input, rec.plan, name);
     normalizePlanPlant(rec.plan, res.plant);
+    res.plant.bed = (bedsOf(rec.plan).find((b) => b.id === res.plant.bed) || bedsOf(rec.plan)[0]).id;
     checkResult = { planId: rec.id, ...res };
     showCheck(rec, checkResult);
   } catch (e) { $("#checkout").innerHTML = ""; showError(e); }
@@ -638,6 +663,7 @@ async function doReplan(rec) {
     const tmp = { plants: res.plants, alternatives: res.alternatives };
     normalizePlan(tmp);
     Object.assign(rec.plan, { summary: res.summary, plants: tmp.plants, alternatives: tmp.alternatives, calendar: res.calendar, tips: res.tips });
+    assignBeds(rec.plan);
     rec.dirty = false;
     putPlan(rec);
     renderResults(rec.id);
