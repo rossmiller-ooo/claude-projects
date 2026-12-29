@@ -98,9 +98,11 @@ dialog form,dialog .box{padding:0 18px calc(20px + env(safe-area-inset-bottom,0p
 .dfoot .go{flex:1}
 .hero{max-width:200px;margin:0 auto;width:100%}.hero .pic{background:var(--sky)}
 #toast{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom,0px));margin:auto;max-width:480px;background:var(--deep);color:#fff;border-radius:14px;padding:8px 8px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px;border:1px solid #ffffff40}
-#toast.indlg{position:sticky;bottom:12px;left:0;right:0;margin:0 16px}
+#toast.indlg{position:sticky;z-index:3;inset:auto;top:72px;margin:0 16px 12px;max-width:none}
 #toast button{color:#ff9f8c;background:none;border:0;min-height:44px;padding:0 12px;font-weight:600;cursor:pointer}
 #queue{background:var(--deep);color:#fff;padding:10px max(5vw,16px);border-top:1px solid #ffffff26}
 #queue .row{justify-content:space-between;flex-wrap:nowrap}#queue button{color:#ff9f8c}
 .busy{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.busy::before{content:"";width:18px;height:18px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--hot);animation:s 1s linear infinite}
 @keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.bar i{transition:none}.busy::before{animation:none}}
+
+.lay.wide{display:block}.lay.wide>.in{width:100%}

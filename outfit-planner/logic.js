@@ -42,7 +42,9 @@ function splitPrice(price, notes) {
   const n = clip(notes, 300), m = n.match(/(?:about |around )?\$\s?([\d,]+(?:\.\d+)?)/i), p = Number(price) || (m ? Number(m[1].replace(/,/g, '')) : 0);
   return { price: p > 0 ? p : null, notes: m ? n.replace(m[0], '').replace(/^[\s,;]+|[\s,;]+$/g, '').replace(/,\s*,/g, ',') : n };
 }
-const arrived = notes => String(notes || '').split(/,\s*/).filter(p => !/^(on order|due\b|arriv|sold out|watching|on hold|try |then )/i.test(p)).join(', ');
+// Drops notes that stop being true when a piece changes status: "due Jan 4", "too tight", "stained, replace".
+const STALE = { nofit: /\btoo (tight|small|big|large|short|long|loose)|doesn.t fit|wear open/i, replace: /replac|stained|worn out/i }, ARRIVE = /^(on order|due\b|arriv|sold out|watching|on hold|try |then )/i;
+const arrived = (notes, from = 'order') => String(notes || '').replace(/\b(try on|due|arrives?|arriving) (\w+), (\w+ \d)/gi, '$1 $2 $3').split(/,\s*/).filter(p => !(STALE[from] ? STALE[from].test(p) : ['order', 'wish'].includes(from) && ARRIVE.test(p))).join(', ');
 const money = n => '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const FAMS = { black: ['Black', '#1f1f24'], gray: ['Gray', '#8d9199'], white: ['White, cream', '#f0e6cf'], brown: ['Brown, tan', '#a9794a'], blue: ['Blue', '#3a68b5'], green: ['Green', '#3f6b41'], red: ['Red, rust', '#b23a30'], purple: ['Purple', '#6a4470'], yellow: ['Yellow, orange', '#e0a02e'] };
 function family(hex) {
@@ -57,7 +59,7 @@ const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pan
 const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], FAMS[family(i.color)]?.[0], ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
   const t = String(notes || '').toLowerCase();
-  return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'nofit' : /\breplace\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
+  return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'nofit' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
 }
 function guessPattern(s) {
   const t = String(s || '').toLowerCase();
