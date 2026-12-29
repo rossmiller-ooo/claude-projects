@@ -1,0 +1,27 @@
+# Outfit planner
+
+A private closet app, made for a phone. It suggests outfits for the day, plans trips and builds the packing list from what is in the closet.
+
+It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with the artifact, not in this repository.
+
+## Files
+
+- `index.html`: the page frame
+- `style.css`: layout and colors, light and dark
+- `logic.js`: rules with no page or storage code (reading lists, guessing types and status, packing lists, dates)
+- `garments.js`: the drawings shown for clothes that have no photo
+- `app.js`: storage, Claude requests, screens and actions
+
+## Data
+
+| Path | Holds |
+| --- | --- |
+| `items/{id}` | one piece of clothing |
+| `days/{date}` | the outfit chosen for a day |
+| `ideas/{date}` | suggested outfits for a day |
+| `trips/{id}` | dates, daily outfits, extras and what is packed |
+| `prefs/main` | home city, sizes and style notes |
+
+The artifact declares `db` (owner only), `assets` (photos) and `sample` (Claude, with images and web search).
+
+`.seed/` holds personal closet data and test scripts. It is ignored by git and should stay that way.

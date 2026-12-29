@@ -1,0 +1,554 @@
+{
+const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
+const S = {
+  view: 'today', tripId: null, date: iso(new Date()), day: iso(new Date()), occ: 'Everyday', plan: '', wx: {}, ideas: {},
+  st: 'all', cat: 'all', f: { warm: [], dress: [], color: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
+  items: {}, days: {}, trips: {}, prefs: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
+};
+let db, assets, sample, limits = {}, connected;
+
+/* ---------- storage ---------- */
+// Changes show at once and are written in the background: in order per document, a few at a time, retried, and rolled back if they fail.
+const chains = {}, pending = new Map(), waiting = []; let active = 0;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+async function slot(fn) { while (active >= 4) await new Promise(r => waiting.push(r)); active++; try { return await fn(); } finally { active--; waiting.shift()?.(); } }
+function write(path, op, data) {
+  const run = async n => { try { return await slot(() => db.doc(path)[op](data)); } catch (e) { if (n < 4 && ['unavailable', 'resource_exhausted'].includes(e?.code)) { await pause(500 * 2 ** n + Math.random() * 300); return run(n + 1); } throw e; } };
+  return chains[path] = (chains[path] || Promise.resolve()).catch(() => {}).then(() => run(0));
+}
+function change(kind, id, next, op, data) {
+  const prev = S[kind][id], key = kind + '/' + id, mark = { next }; if (next) S[kind][id] = next; else delete S[kind][id];
+  pending.set(key, mark); render();
+  return write(key, op, data).then(() => { if (pending.get(key) === mark) pending.delete(key); return true; }, e => {
+    if (pending.get(key) === mark) { pending.delete(key); if (prev) S[kind][id] = prev; else delete S[kind][id]; render(); }
+    toast(e?.code === 'quota_exceeded' ? 'Storage is full. Delete some pieces or trips, then try again.' : 'That change was not saved, so it was undone. Check your connection and try again.'); return false;
+  });
+}
+const canSave = () => { if (db && S.ready) return true; toast(S.noDb ? 'Open this page signed in to Claude to save changes.' : 'Your closet is still loading. Try again in a moment.'); return false; };
+const bare = o => { const { id, ...r } = o; return r; };
+const put = (kind, id, data) => change(kind, id, { ...data, id }, 'set', data);
+const patch = (kind, id, data) => S[kind][id] ? change(kind, id, { ...S[kind][id], ...data }, 'update', data) : Promise.resolve(false);
+const del = (kind, id) => change(kind, id, null, 'delete');
+
+function subscribe() {
+  const got = new Set(), t = setTimeout(() => { S.late = true; render(); }, 10000);
+  for (const k of ['items', 'days', 'trips', 'prefs', 'ideas']) db.collection(k).onSnapshot(snap => {
+    const m = {}; for (const d of snap.docs) m[d.id] = { ...d.data(), id: d.id };
+    for (const [key, p] of pending) { const [c, id] = key.split('/'); if (c === k) { if (p.next) m[id] = p.next; else delete m[id]; } }
+    S[k] = m;
+    if (!snap.metadata.fromCache) got.add(k);
+    if (got.size === 5 && !S.ready) { S.ready = true; S.late = false; clearTimeout(t); }
+    render();
+  }, () => { clearTimeout(t); S.late = true; render(); });
+}
+
+/* ---------- small things ---------- */
+const all = () => Object.values(S.items), stateOf = i => i.state || 'ready', own = () => all().filter(i => i.state !== 'wish'), wearable = () => own().filter(i => stateOf(i) === 'ready');
+const tripReady = t => own().filter(i => ['ready', 'wash'].includes(stateOf(i)) || (i.state === 'order' && i.due && i.due < t.start));
+const has = id => !!S.items[id], off = i => stateOf(i) !== 'ready', style = () => S.prefs.main?.style || '', home = () => S.prefs.main?.home || '';
+const today = () => iso(new Date()), pieces = ids => sortItems((ids || []).map(i => S.items[i]).filter(Boolean));
+const img = it => it.photo ? `<img src="/_blob/${esc(it.photo)}" alt="" loading="lazy">` : garment(it);
+const pic = it => `<span class="pic">${img(it)}</span>`, thumb = it => `<span class="thumb">${img(it)}</span>`;
+const STAG = { wash: 'In the wash', order: 'On order', nofit: 'Doesn’t fit', replace: 'Replace', wish: 'Considering' };
+const dropPhoto = id => { if (id && assets) assets.delete(id).catch(() => {}); };
+let toastT, toastAt = 0;
+const quiet = () => { if (Date.now() - toastAt > 800) $('toast').hidden = true; };
+function toast(msg, undo) {
+  toastAt = Date.now(); const t = $('toast'); t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`; t.hidden = false;
+  (dlg.open ? dlg : document.body).append(t); t.classList.toggle('indlg', dlg.open);
+  if (undo) t.querySelector('button').onclick = () => { t.hidden = true; undo(); };
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, undo ? 8000 : 5000);
+}
+const ERR = {
+  not_granted: 'Claude was not allowed for this page. Reload and choose Allow to get suggestions. You can still pick outfits yourself.',
+  sampling_disabled: 'Claude is not available on this account right now. You can still pick outfits yourself.',
+  rate_limited: 'You have reached your Claude limit for now. Try again later, or choose the pieces yourself.',
+  session_expired: 'Your Claude sign-in has expired. Sign in again, then retry.',
+  images_unavailable: 'Claude can’t look at photos in this view.', empty_completion: 'Claude had no answer. Try again with different plans.', prompt_too_large: 'That is too much text at once. Paste a shorter part.', image_rejected: 'Claude could not read these photos.',
+  quota_exceeded: 'Photo storage is full. Remove some photos, then try again.', invalid_json: 'Claude’s answer came back incomplete. Try again.', refused: 'Claude could not answer that. Change your plans text and try again.'
+};
+const say = e => ERR[e?.code] || (e?.msg) || 'Claude could not be reached. Try again.';
+// One job per key at a time. Resolves true only if it finished.
+async function work(key, text, fn) {
+  if (S.jobs[key]) return false; const ctl = new AbortController(); S.jobs[key] = { text, ctl }; delete S.errs[key]; render(); syncDlg();
+  try { await fn(ctl.signal, l => { S.jobs[key].text = l; render(); syncDlg(); }); return true; }
+  catch (e) { if (e?.code !== 'cancelled') { S.errs[key] = say(e); if (!e?.code && !e?.msg) console.error(e); } return false; }
+  finally { delete S.jobs[key]; render(); syncDlg(); }
+}
+const busyHtml = key => S.jobs[key] ? `<div class="busy" role="status"><span>${esc(S.jobs[key].text)}</span><button type="button" class="link" data-a="stop" data-id="${key}">Stop</button></div>` : '';
+const errHtml = key => S.errs[key] ? `<p class="note bad" role="alert">${esc(S.errs[key])}</p>` : '';
+const syncDlg = () => { if (S.dlg?.name === 'paste') drawDlg(); };
+
+/* ---------- Claude ---------- */
+const WXK = 'outfit-wx2', FRESH = 6 * 36e5;
+try { S.wx = JSON.parse(localStorage.getItem(WXK) || '{}') || {}; } catch {}
+const saveWx = () => { for (const d in S.wx) if (d < today()) delete S.wx[d]; try { localStorage.setItem(WXK, JSON.stringify(S.wx)); } catch {} };
+async function getWeather(place, from, to, signal) { // only place and dates leave in this prompt: it may search the web
+  if (!sample || !limits.webSearch || !place) return null;
+  const r = await sample.json(`Find the weather forecast for ${place} from ${from} to ${to} (today is ${today()}). For dates too far ahead to forecast, give what is typical there at that time of year and set "typical" to true. Fahrenheit. Reply with only JSON: {"days":[{"date":"YYYY-MM-DD","hi":61,"lo":48,"rain":20,"sky":"Cloudy, breezy","typical":false}],"source":"https://..."} with one entry per date. "rain" is percent chance. "source" is the page you used, or "".`, { webSearch: true, signal });
+  const out = {};
+  for (const d of r?.days || []) if (/^\d{4}-\d\d-\d\d$/.test(d.date) && Number.isFinite(+d.hi) && Number.isFinite(+d.lo)) out[d.date] = { hi: Math.round(+d.hi), lo: Math.round(+d.lo), rain: clampInt(d.rain, 0, 100, 0), sky: clip(d.sky, 60), typical: !!d.typical, source: /^https:\/\//.test(r.source) ? r.source : '', place };
+  return Object.keys(out).length ? out : null;
+}
+const wxText = w => w ? `high ${w.hi}°F, low ${w.lo}°F, ${w.rain}% chance of rain${w.sky ? ', ' + w.sky : ''}${w.typical ? ' (typical, not a forecast)' : ''}` : 'unknown';
+const wxFor = d => { const w = S.wx[d]; return w && (w.manual || w.place === home()) ? w : null; };
+const wxStale = d => { const w = wxFor(d); return !w || (!w.manual && Date.now() - w.at > FRESH); };
+async function homeWeather(signal) {
+  const w = await getWeather(home(), today(), addDays(today(), 6), signal);
+  if (!w) throw { msg: 'No forecast found. Check the city name, or enter the temperatures yourself.' };
+  for (const d in w) if (!S.wx[d]?.manual) S.wx[d] = { ...w[d], at: Date.now() };
+  saveWx();
+}
+
+const RULES = `Rules for outfits:
+- Use only the keys listed. Never invent a piece.
+- Each outfit is complete: a top and bottom, or a dress or suit, plus shoes and a belt if it suits. Add a layer when the low is under 62°F or rain is likely. Add at most two accessories or bags when they help.
+- Read the notes and follow them. "Wear open" means that piece only works unbuttoned over a top. Tattered or worn pieces are for casual days at home, not for work, dinner or dressy plans.
+- A sweater, overshirt or jacket goes over a tee or shirt. Avoid putting two plaids together.
+- Match dressiness to the plan and warmth to the weather. Combine colors deliberately.`;
+const sugKey = o => o.k || o.name, ideasFor = d => (S.ideas[d]?.list || []).filter(o => o.items?.length && o.items.every(has));
+const setIdeas = (d, list) => put('ideas', d, { list });
+async function suggest() {
+  const d = S.date, list = wearable(), old = ideasFor(d), occ = S.occ, plan = clip(S.plan, 400);
+  const ok = await work('suggest-' + d, 'Putting outfits together…', async (signal, step) => {
+    if (home() && wxStale(d) && d >= today() && span(today(), d) < 7) { step('Checking the weather…'); try { await homeWeather(signal); } catch (e) { if (e?.code === 'cancelled' || e?.code === 'not_granted') throw e; } }
+    step('Putting outfits together… this can take up to a minute.');
+    const c = catalog(list), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
+    const recent = Object.entries(S.days).filter(([k]) => k !== d && Math.abs(span(k, d)) <= 10).map(([k, v]) => `${k}: ${names(v.items || [])}`).filter(l => !l.endsWith(': ')).join('\n');
+    const avoid = old.map(o => names(o.items)).join('\n');
+    const r = await sample.json(`Suggest three different outfits from this person's own closet for ${fmt(d)}.
+Plan: ${occ}${plan ? '. ' + plan : ''}
+Weather: ${wxText(wxFor(d))}
+${style() ? 'Their style notes: ' + style() + '\n' : ''}
+${RULES}
+- Make the three clearly different from each other, and don't repeat a whole outfit worn or planned within ten days.
+
+Closet (key | name | type | color | warmth | dressiness | notes):
+${c.text}
+
+Worn or planned nearby:
+${recent || 'none'}
+${avoid ? 'Already suggested, so do something else:\n' + avoid + '\n' : ''}
+Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"why":"one short sentence on why it suits the day"}]`, { signal, cache: false });
+    const out = (Array.isArray(r) ? r : r?.outfits || []).map(o => ({ k: uid(), name: clip(o?.name, 50) || 'Outfit', why: clip(o?.why, 240), items: c.ids(o?.items).filter(has) })).filter(o => o.items.length > 1).slice(0, 3);
+    if (!out.length) throw { msg: list.length < 4 ? 'There are too few pieces ready to make an outfit. Add more clothes first.' : 'No complete outfit came back. Try again, or change the plan.' };
+    setIdeas(d, out);
+  });
+  if (ok && S.view === 'today' && S.date === d && !S.dlg) after(() => { const s = main.querySelector('.sugs'); if (s) { s.scrollLeft = 0; s.focus({ preventScroll: true }); s.scrollIntoView({ block: 'start' }); } });
+}
+const BAG = { personal: 'one small personal-item bag', carry: 'one carry-on', checked: 'one checked suitcase', car: 'a car, so space is not tight' };
+async function planTrip(id) {
+  const t = S.trips[id], c = catalog(tripReady(t)), dates = range(t.start, t.end); let undo = null;
+  const ok = await work('trip-' + id, 'Checking the weather there…', async (signal, step) => {
+    let wx = null;
+    try { wx = await getWeather(t.dest, t.start, t.end, signal); } catch (e) { if (e?.code === 'cancelled' || e?.code === 'not_granted') throw e; }
+    step('Choosing outfits and packing your bag… this can take a couple of minutes.');
+    const r = await sample.json(`Plan what this person wears and packs for a trip, from their own closet.
+Trip: ${t.dest}, ${t.start} to ${t.end} (${dates.length} days).
+Plans: ${t.plans || 'not given, assume relaxed sightseeing'}
+Bag: ${BAG[t.bag] || BAG.carry}. Laundry on the trip: ${t.laundry ? 'yes' : 'no'}.
+Weather:
+${wx ? dates.map(d => `${d}: ${wxText(wx[d])}`).join('\n') : 'No forecast available. Use what is typical there at that time of year.'}
+${style() ? 'Their style notes: ' + style() : ''}
+
+${RULES}
+- Pack light: build a small set of pieces that recombine. Rewear bottoms, layers and shoes. Two pairs of shoes at most unless an activity needs a third. Don't rewear a top two days running.
+- "travel" is what they wear on the way there, ideally the bulkiest layer and shoes, and it can be the first day's outfit.
+- "extras" are things not in the closet list: counts of socks and underwear, sleepwear, toiletries, chargers, documents and anything the plans need. Leave out anything already chosen from the closet. "group" is one of ${GROUPS.join(', ')}.
+- "gaps" are up to four things the trip calls for that the closet lacks. Use [] if none.
+
+Closet (key | name | type | color | warmth | dressiness | notes):
+${c.text || '(empty)'}
+
+Reply with only JSON: {"travel":["c1"],"days":[{"date":"YYYY-MM-DD","plan":"three to six words","items":["c1","c2"],"note":"optional short tip"}],"extras":[{"name":"Socks","qty":5,"group":"Basics"}],"gaps":["Rain shell"]}. Include every date.`, { signal, cache: false });
+    const byDate = Object.fromEntries((r?.days || []).map(d => [d?.date, d])), mine = (S.trips[id]?.extras || []).filter(e => e.mine), seen = new Set(mine.map(e => e.id));
+    const extras = (r?.extras || []).map(e => ({ id: 'x-' + slug(e?.name), name: clip(e?.name, 80), qty: clampInt(e?.qty, 1, 99, 1), group: GROUPS.includes(e?.group) ? e.group : 'Other' })).filter(e => e.name && !seen.has(e.id) && seen.add(e.id));
+    const cur = S.trips[id]; if (!cur) return; if (cur.start !== t.start || cur.end !== t.end) throw { msg: 'The dates changed while this was being planned. Plan it again.' };
+    if (cur.planned) undo = { days: cur.days, travel: cur.travel || [], extras: cur.extras || [], gaps: cur.gaps || [] };
+    if (!extras.length && !Object.keys(byDate).length) throw { msg: 'No plan came back. Try again.' };
+    patch('trips', id, { days: dates.map(d => ({ date: d, plan: clip(byDate[d]?.plan, 80), note: clip(byDate[d]?.note, 200), items: c.ids(byDate[d]?.items), wx: wx?.[d] || null })), travel: c.ids(r.travel), extras: [...extras, ...mine], gaps: (r.gaps || []).map(g => clip(g, 80)).filter(Boolean).slice(0, 4), planned: Date.now() });
+  });
+  if (ok) { if (undo) toast('New plan made.', () => patch('trips', id, undo)); else if (S.view !== 'trip') toast(`Your ${t.dest} plan is ready.`); }
+}
+
+/* ---------- adding clothes ---------- */
+async function shrink(src, box, max = 1100) {
+  const bmp = await createImageBitmap(src), b = box ? cropBox(box, bmp.width, bmp.height) : null, [x, y, w, h] = b || [0, 0, bmp.width, bmp.height];
+  const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, x, y, w, h, 0, 0, c.width, c.height); bmp.close();
+  return new Promise((ok, no) => c.toBlob(v => v ? ok(v) : no(new Error('blob')), 'image/jpeg', .84));
+}
+const upload = async (blob, box) => (await assets.upload(await shrink(blob, box, 800))).id;
+const FIELDS = `"cat" is one of ${Object.keys(CATS).join(', ')} (top = button-up shirts and other tops; tee = t-shirts and henleys; knit = sweaters, sweatshirts, hoodies; layer = jackets, overshirts, blazers, vests; basic = underwear, socks, sleepwear; active = swim and sport). "pattern" is one of ${Object.keys(PATTERN).join(', ')}; "color2" is the second color of a pattern as hex, or "". "warmth" and "dressiness" are 1, 2 or 3 (light to warm; casual to dressy). "color" is a hex value, "colorName" is plain words.`;
+async function addPhotos(files) {
+  files = [...files]; if (!files.length || !canSave()) return;
+  toast(`Getting ${files.length} photo${files.length > 1 ? 's' : ''} ready…`); await connected;
+  if (!assets) return toast('Photos can’t be saved in this view. Open the page signed in to Claude.');
+  if (S.queue && (S.queue.files.length || S.queue.rows.length || S.queue.running)) { S.queue.files.push(...files); S.queue.total += files.length; if (!S.queue.running) runQueue(); return drawQueue(); }
+  S.queue = { files, rows: [], total: files.length, done: 0, added: 0, matched: 0, wished: 0, bad: 0, stop: false, paused: '' };
+  runQueue();
+}
+async function readBatch(q) {
+  const batch = q.files.slice(0, Math.max(1, Math.min(4, limits.images?.maxCount || 1))), blobs = []; let bad = 0, rows = [];
+  for (const f of batch) try { blobs.push(await shrink(f)); } catch { bad++; }
+  if (q.stop) throw { code: 'cancelled' };
+  const known = all(), c = catalog(known); q.ctl = new AbortController();
+  if (blobs.length && sample && limits.images) try {
+    const r = await sample.json(`These are ${blobs.length} photo(s) someone is adding to their digital closet. List the clothes, shoes, bags and accessories in them. Describe only the items, never the person.
+- One entry per separate item. If an item appears in several photos, list it once using the clearest photo. In a photo of a full outfit, list each clearly visible piece.
+- "photo" is the photo number, starting at 1. "box" is [left, top, right, bottom] around that item in percent of the photo.
+- "own" is false only when the photo is plainly a shop page, ad or product listing.
+- If an item is clearly the same as one already in the closet list below, set "match" to its key. Many pieces there have no photo yet, so look for matches first.
+- ${FIELDS}
+- "name" is specific and short, like "Navy linen shirt". "notes" holds useful detail such as fabric or fit, or "".
+Already in the closet (key | name | type | color | warmth | dressiness | notes):
+${known.length ? c.text : 'nothing yet'}
+Reply with only a JSON array: [{"photo":1,"box":[10,5,90,60],"name":"","cat":"top","colorName":"navy","color":"#1f2d52","color2":"","pattern":"solid","warmth":1,"dressiness":2,"own":true,"notes":"","match":""}]. Use [] if there are no clothes.`, { images: blobs, signal: q.ctl.signal, cache: false });
+    rows = (Array.isArray(r) ? r : r?.items || []).map(x => ({ id: uid(), it: cleanItem(x), blob: blobs[clampInt(x?.photo, 1, blobs.length, 1) - 1], box: x?.box, match: c.ids([x?.match])[0] })).filter(x => x.it);
+  } catch (e) { if (!['refused', 'image_rejected'].includes(e?.code)) throw e; bad = batch.length; }
+  else rows = blobs.map(blob => ({ id: uid(), it: cleanItem({ name: 'New piece', cat: 'top', dressiness: 1 }), blob }));
+  q.rows.push(...rows); q.bad += bad; q.files.splice(0, batch.length); q.done += batch.length;
+}
+async function runQueue() { // each piece leaves the queue only once it is saved, so resuming never repeats one
+  const q = S.queue; Object.assign(q, { paused: '', stop: false, running: true }); drawQueue();
+  try {
+    while ((q.rows.length || q.files.length) && !q.stop) {
+      if (!q.rows.length) { await readBatch(q); drawQueue(); continue; }
+      const x = q.rows[0], old = x.match && S.items[x.match];
+      if (!old || !old.photo) x.photo ||= await upload(x.blob, x.box);
+      if (old) { const cur = S.items[old.id]; if (x.photo && (!cur || cur.photo || !await patch('items', old.id, { photo: x.photo }))) dropPhoto(x.photo); q.matched++; if (old.state === 'wish') q.wished++; }
+      else { if (!await put('items', x.id, { ...x.it, photo: x.photo, at: Date.now() })) throw { code: 'unavailable' }; q.added++; }
+      q.rows.shift(); drawQueue();
+    }
+    if (q.stop) q.paused = 'Stopped.';
+  } catch (e) { q.paused = e?.code === 'cancelled' ? 'Stopped.' : ERR[e?.code] || 'The connection dropped.'; }
+  q.running = false; drawQueue();
+}
+function drawQueue() {
+  const q = S.queue, el = $('queue'); if (!q) { el.hidden = true; return; }
+  const got = [`${q.added} added`, q.matched && `${q.matched} matched to pieces you had`, q.wished && `${q.wished} still marked Considering`, q.bad && `${q.bad} photo${q.bad > 1 ? 's' : ''} couldn’t be read`].filter(Boolean).join(', ');
+  const msg = q.running ? `Sorting photos, ${q.done} of ${q.total} read. ${got}. Keep this page open.` : q.files.length || q.rows.length ? `${q.paused} ${got}. ${q.files.length ? q.files.length + ' left.' : 'A few pieces left.'}` : `Photos done: ${got}.`;
+  el.hidden = false; el.innerHTML = `<div class="row"><span>${esc(msg)}</span><span class="row">${q.running ? '<button class="link" data-a="q-stop">Stop</button>' : (q.files.length || q.rows.length ? '<button class="link" data-a="q-go">Resume</button>' : '') + '<button class="link" data-a="q-close">Close</button>'}</span></div>`;
+}
+async function addList(text) {
+  let found = [], extra = '';
+  const ok = await work('paste', 'Reading your list…', async signal => {
+    const p = parsePiped(text);
+    if (p) { found = p.items; extra = p.extra; }
+    else {
+      await connected; if (!sample) throw { msg: 'Claude isn’t available here, so use one line per piece: name | category | color | warmth | dressiness | owned.' };
+      const parts = ['']; for (const l of text.split('\n')) { if (parts.at(-1).length + l.length > 8000 || parts.at(-1).split('\n').length > 60) parts.push(''); parts[parts.length - 1] += l + '\n'; }
+      for (const part of parts) {
+        const r = await sample.json(`Turn this text about someone's clothes into a list. One entry per garment, shoe, bag or accessory. "own" is false for things they were only considering buying. ${FIELDS} Infer warmth and dressiness when they aren't stated. "name" is specific and short. Leave out anything that isn't clothing. "state" is one of ready, wash, order (bought, not arrived), nofit, replace, wish.\nReply with only a JSON array: [{"name":"","cat":"top","colorName":"","color":"#1f2d52","warmth":1,"dressiness":2,"own":true,"state":"ready","notes":""}]\n\nText:\n${part}`, { signal, cache: false });
+        found.push(...(Array.isArray(r) ? r : r?.items || []).map(cleanItem).filter(Boolean));
+      }
+    }
+    if (!found.length) throw { msg: 'No clothes found in that text. Paste the list itself, one piece per line.' };
+  });
+  if (!ok) return;
+  const fresh = []; for (const f of found) if (!all().some(o => sameItem(o, f)) && !fresh.some(o => sameItem(o, f))) fresh.push(f);
+  if (S.dlg?.name === 'paste') closeDlg(); Object.assign(S, { st: 'all', cat: 'all', q: '' }); location.hash = 'closet';
+  const before = style(), note = clip(extra, 1500), keep = note && !before.includes(note); if (keep) savePrefs({ style: clip(before ? before + '\n' + note : note, 3000) });
+  const ids = fresh.map(() => uid()), dup = found.length - fresh.length, done = Promise.all(fresh.map((f, i) => put('items', ids[i], { ...f, at: Date.now() + i })));
+  toast('Adding…'); const n = (await done).filter(Boolean).length;
+  toast(`${n} added${dup ? `, ${dup} already there` : ''}.${keep ? ' The other lines went into your style notes.' : ''}`, n || keep ? () => { ids.forEach(i => has(i) && del('items', i)); if (keep) savePrefs({ style: before }); } : null);
+}
+const savePrefs = p => put('prefs', 'main', { ...bare(S.prefs.main || {}), ...p });
+
+/* ---------- screens ---------- */
+const piece = (it, act, extra, big) => `<button class="piece ${big ? 'big' : 'mini'}${big === null ? ' one' : ''}" data-a="${act}" data-id="${it.id}" ${extra || ''} aria-label="${act === 'none' ? '' : 'Swap '}${esc(label(it))}${off(it) ? ', ' + STAG[it.state] : ''}">${pic(it)}<span>${esc(label(it))}${off(it) ? ` <b>${STAG[it.state]}</b>` : ''}</span></button>`;
+const SMALL = ['shoes', 'accessory', 'bag', 'basic'];
+const lay = (ids, act, extra) => { const l = pieces(ids); return `<div class="pieces">${l.map(i => piece(i, act, extra, SMALL.includes(i.cat) ? (l.filter(x => SMALL.includes(x.cat)).length === 1 ? null : false) : true)).join('')}</div>`; };
+const HERO = [{ name: 'jacket', cat: 'layer', color: '#33416e' }, { name: 'tee', cat: 'top', color: '#f7f7f5' }, { name: 'trousers', cat: 'bottom', color: '#c9982b' }, { name: 'crew', cat: 'knit', color: '#c22f33' }, { name: 'shoe', cat: 'shoes', color: '#6b4630' }, { name: 'hat', cat: 'accessory', color: '#2b0f2e' }, { name: 'bag', cat: 'bag', color: '#ef7c68' }];
+const emptyCloset = () => `<section class="lay wide"><div class="in"><h1>Fill your closet first</h1><p>Add photos and Claude sorts them into separate pieces. Or paste the list Duet writes for you. You can do both: photos attach to pieces already on the list.</p><div class="row"><button class="btn go" data-a="photos">Add photos</button><button class="btn on-sky" data-a="paste">Paste a list</button><button class="btn on-sky" data-a="new-item">Add one by hand</button></div><div class="pieces" aria-hidden="true">${HERO.map((h, i) => `<span class="piece ${i < 4 ? 'big' : ''}">${pic(h)}</span>`).join('')}</div></div></section>`;
+
+function vToday() {
+  const d = S.date, chosen = S.days[d], sug = ideasFor(d), w = wxFor(d), key = 'suggest-' + d, on = chosen?.items?.some(has), trip = Object.values(S.trips).find(t => d >= t.start && d <= t.end && t.days?.some(x => x.date === d && x.items?.some(has))), tripDay = trip?.days.find(x => x.date === d);
+  const strip = `<div class="days" role="group" aria-label="Choose a day">${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
+  const title = d === today() ? 'Today' : d === addDays(today(), 1) ? 'Tomorrow' : fmt(d, { weekday: 'long' });
+  const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}` : home() ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
+  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${lay(chosen.items, 'swap-day')}<div class="row"><button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="wash-day">Wash after wearing</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
+  const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button></section>` : '';
+  const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}</article>`; }).join('')}</div>` : '';
+  const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="Lots of walking, drinks outside" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
+  return `<section class="band tight"><div class="in">${strip}<div class="row between title"><h1>${title}</h1>${wx}</div>${errHtml('wx')}${pick}${fromTrip}${cards}${ask}</div></section>`;
+}
+const CATSHORT = { top: 'Shirts', tee: 'Tees', knit: 'Sweaters', layer: 'Jackets', bottom: 'Pants', dress: 'Dresses, suits', shoes: 'Shoes', accessory: 'Accessories', bag: 'Bags', active: 'Sport', basic: 'Socks, basics' };
+const fits = (i, skip) => {
+  const f = S.f, q = norm(S.q);
+  return (skip === 'st' || (S.st === 'all' ? i.state !== 'wish' || !!q : S.st === stateOf(i))) && (skip === 'cat' || S.cat === 'all' || i.cat === S.cat)
+    && (!f.warm.length || f.warm.includes(+i.warmth)) && (!f.dress.length || f.dress.includes(+i.dressiness)) && (!f.color.length || f.color.includes(family(i.color)) || (i.color2 && f.color.includes(family(i.color2))))
+    && (!q || q.split(' ').every(w => searchText(i).includes(w)));
+};
+function closetSort(l, st) {
+  if (S.sort === 'least') return [...l].sort((a, b) => (st[a.id]?.last || '').localeCompare(st[b.id]?.last || '')); if (S.sort === 'new') return [...l].sort((a, b) => (b.at || 0) - (a.at || 0)); return sortItems(l);
+}
+const short = d => fmt(d, { month: 'short', day: 'numeric' });
+function tile(i, act, st, pressed) {
+  const wore = st?.[i.id], line = i.state === 'wish' ? [i.price && money(i.price), i.notes].filter(Boolean).join(', ') : i.state === 'order' && i.due ? `Due ${short(i.due)}` : S.sort === 'least' && !act.startsWith('pick') && !off(i) ? (wore ? `Worn ${short(wore.last)}` : 'Not worn yet') : i.notes || (wore ? `Worn ${short(wore.last)}` : '');
+  return `<button class="tile ${off(i) && i.state !== 'wish' ? 'off' : ''}" data-a="${act}" data-id="${i.id}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} aria-label="${esc(label(i))}${off(i) ? ', ' + STAG[i.state] : ''}${line ? ', ' + esc(line) : ''}"><span class="frame">${pic(i)}${off(i) && !(S.st === i.state && act === 'item') ? `<span class="tag">${STAG[i.state]}</span>` : ''}</span><span class="nm">${esc(label(i))}</span>${line ? `<small>${esc(line)}</small>` : ''}</button>`;
+}
+function closetGrid() {
+  const st = wearStats(S.days, today()), l = closetSort(all().filter(i => fits(i)), st), T = g => `<div class="tiles">${g.map(i => tile(i, 'item', st)).join('')}</div>`;
+  if (!l.length) return `<p class="note">${S.q || S.cat !== 'all' || S.f.warm.length + S.f.dress.length + S.f.color.length ? 'Nothing matches. <button class="link" data-a="f-clear">Clear filters</button>' : 'Nothing here yet.'}</p>`;
+  const priced = l.filter(i => i.state === 'wish' && i.price), total = S.st === 'wish' && priced.length ? `<p><b>${money(priced.reduce((s, i) => s + i.price, 0))}</b> for the ${priced.length} with prices</p>` : '';
+  const groups = g => S.sort !== 'type' ? T(g) : Object.keys(CATS).map(c => { const x = g.filter(i => i.cat === c); return x.length ? `<section class="grp"><h2>${CATS[c]} <span class="dim">${x.length}</span></h2>${T(x)}</section>` : ''; }).join('');
+  if (S.st !== 'all' || S.q) return total + groups(l);
+  const on = l.filter(i => !off(i)), no = l.filter(off);
+  return groups(on) + (no.length ? `<section class="grp"><button class="btn fold" data-a="fold" aria-expanded="${S.open}">Can’t wear right now <span class="dim">${no.length}</span></button>${S.open ? T(no) : ''}</section>` : '');
+}
+function vCloset() {
+  if (S.st !== 'all' && !all().some(i => stateOf(i) === S.st)) S.st = 'all';
+  const cnt = (f, skip) => all().filter(i => fits(i, skip) && f(i)).length, nf = S.f.warm.length + S.f.dress.length + S.f.color.length;
+  const sts = [['all', 'All mine', cnt(i => i.state !== 'wish', 'st')], ...Object.keys(STATE).filter(k => all().some(i => stateOf(i) === k)).map(k => [k, k === 'ready' ? 'Ready' : k === 'wish' ? 'Considering' : STATE[k], cnt(i => stateOf(i) === k, 'st')])];
+  const cats = [['all', 'All types', cnt(() => true, 'cat')], ...Object.keys(CATS).filter(k => all().some(i => i.cat === k)).map(k => [k, CATSHORT[k], cnt(i => i.cat === k, 'cat')]).filter(x => x[2] || x[0] === S.cat)];
+  const chips = (l, act, cur) => l.map(([k, v, c]) => `<button class="chip" data-a="${act}" data-id="${k}" aria-pressed="${cur === k}">${v} <span>${c}</span></button>`).join('');
+  const act = [...S.f.warm.map(v => ['warm', v, WARM[v]]), ...S.f.dress.map(v => ['dress', v, DRESS[v]]), ...S.f.color.map(v => ['color', v, FAMS[v][0]])];
+  return `<section class="band tight"><div class="in"><div class="row between"><h1>Closet</h1><div class="row"><button class="btn go" data-a="add">Add clothes</button></div></div>
+  <div class="chips scroll" id="stRow" role="group" aria-label="Status">${chips(sts, 'st', S.st)}</div></div></section>
+  <div class="stick"><div class="in"><div class="find"><input id="q" type="search" value="${esc(S.q)}" placeholder="Search your closet" aria-label="Search your closet" enterkeyhint="search" autocomplete="off"><button class="btn" data-a="filters">Filter${nf ? ` (${nf})` : ''}</button></div><div class="chips scroll" id="catRow" role="group" aria-label="Type">${chips(cats, 'cat', S.cat)}</div></div></div>
+  <section class="band tight"><div class="in">${act.length ? `<div class="chips">${act.map(([k, v, t]) => `<button class="chip sm" data-a="f-off" data-id="${k}:${v}" aria-label="Remove filter ${t}">${t} ×</button>`).join('')}</div>` : ''}${S.items && all().some(i => i.state === 'wash') && ['all', 'wash'].includes(S.st) ? '<div><button class="link" data-a="wash-done">Everything in the wash is clean</button></div>' : ''}<div id="grid">${closetGrid()}</div></div></section>`;
+}
+const tripDates = t => `${fmt(t.start, { month: 'short', day: 'numeric' })} to ${fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+function vTrips() {
+  const l = Object.values(S.trips).sort((a, b) => a.start.localeCompare(b.start)), up = l.filter(t => t.end >= today()), past = l.filter(t => t.end < today()).reverse();
+  const card = t => { const p = packProgress(t, has); return `<a class="lay trip" href="#trip-${t.id}"><h2>${esc(t.dest)}</h2><p>${tripDates(t)}</p>${t.planned && p.all ? `<div class="bar"><i style="width:${p.done / p.all * 100}%"></i></div><p>${p.done} of ${p.all} packed</p>` : '<p>Not planned yet</p>'}</a>`; };
+  if (!l.length) return `<section class="lay wide"><div class="in"><h1>Where are you going?</h1><p>Give a place, dates and plans. You get an outfit for each day and one packing list, with as few pieces as will do the job.</p><div><button class="btn go" data-a="new-trip">Plan a trip</button></div><div class="hero"><span class="pic">${garment({ name: 'bag', cat: 'bag', color: '#ef7c68' })}</span></div></div></section>`;
+  return `<section class="band"><div class="in"><div class="row between"><h1>Trips</h1><button class="btn go" data-a="new-trip">Plan a trip</button></div>${up.map(card).join('')}${past.length ? `<h2>Past trips</h2>${past.map(card).join('')}` : ''}</div></section>`;
+}
+function vTrip() {
+  const t = S.trips[S.tripId]; if (!t) return `<section class="band"><div class="in"><h1>Trip not found</h1><p>It may have been deleted.</p><div><a class="btn" href="#trips">All trips</a></div></div></section>`;
+  const ids = packIds(t, has), p = packProgress(t, has), trav = new Set(t.travel || []), key = 'trip-' + t.id, busy = busyHtml(key);
+  const lock = !!S.jobs[key], line = (k, text, im, act) => `<li><label class="check" for="k-${k}"><input type="checkbox" id="k-${k}" data-c="pack" data-id="${k}" ${t.packed?.[k] ? 'checked' : ''}>${im || ''}<span class="${t.packed?.[k] ? 'done' : ''}">${text}</span></label>${S.editList && !lock ? act : ''}</li>`;
+  const cl = (title, l) => l.length ? `<section><h3>${title}</h3><ul class="list">${pieces(l).map(i => line(i.id, esc(label(i)) + (off(i) ? ` <span class="dim">(${STAG[i.state].toLowerCase()})</span>` : ''), thumb(i), `<button class="x" data-a="unpack" data-id="${i.id}" aria-label="Take ${esc(label(i))} out of this trip">×</button>`)).join('')}</ul></section>` : '';
+  const ex = GROUPS.map(g => { const l = (t.extras || []).filter(e => e.group === g); return l.length ? `<section><h3>${g}</h3><ul class="list">${l.map(e => line(e.id, esc(e.name) + (e.qty > 1 ? ` × ${e.qty}` : ''), '', `<button class="x" data-a="unextra" data-id="${e.id}" aria-label="Remove ${esc(e.name)}">×</button>`)).join('')}</ul></section>` : ''; }).join('');
+  const head = `<section class="lay wide"><div class="in"><div><a class="back" href="#trips">All trips</a><h1>${esc(t.dest)}</h1></div><p>${tripDates(t)}${t.plans ? '. ' + esc(t.plans) : ''}</p>${busy || `<div class="row">${sample ? `<button class="btn ${t.planned ? 'on-sky' : 'go'}" data-a="plan-trip">${t.planned ? 'Plan again' : 'Plan outfits and packing'}</button>` : ''}<button class="btn on-sky" data-a="edit-trip">Edit trip</button></div>`}${errHtml(key)}</div></section>`;
+  const packUi = `<div class="grp" data-pane="pack"><h2 class="wideonly">Packing list</h2>${(t.gaps || []).length ? `<div class="note"><b>Not in your closet</b><br>${t.gaps.map(esc).join(', ')}</div>` : ''}${p.all ? '' : `<p>${lock ? 'Your packing list will appear here.' : 'Clothes appear here as you choose outfits. Add anything else below.'}</p>`}${cl('Wear on the way', ids.filter(i => trav.has(i)))}${cl('Clothes', ids.filter(i => !trav.has(i)))}${ex}${addExtra()}${p.all ? `<div class="row"><button class="link" data-a="edit-list">${S.editList ? 'Done removing' : 'Remove things'}</button><button class="link" data-a="copy-list">Copy list</button>${p.done ? '<button class="link" data-a="untick">Untick everything</button>' : ''}</div>` : ''}</div>`;
+  const wear = `<div data-pane="wear"><h2 class="wideonly">Outfits</h2>${(t.days || []).map((d, n) => { const l = pieces(d.items); return `<div class="dayrow"><div class="row between"><div><h3>${fmt(d.date, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>${d.plan ? `<p>${esc(d.plan)}</p>` : ''}${d.wx ? `<p class="small dim">${d.wx.hi}° / ${d.wx.lo}°${d.wx.rain ? `, ${d.wx.rain}% rain` : ''}${d.wx.typical ? ', typical' : ''}</p>` : ''}</div>${lock ? '' : `<button class="btn" data-a="edit-tripday" data-n="${n}">${l.length ? 'Change' : 'Choose outfit'}</button>`}</div>${l.length ? `<div class="strip">${l.map(i => `<button class="thumb" data-a="edit-tripday" data-n="${n}" data-id="${i.id}" ${lock ? 'disabled' : ''} aria-label="Swap ${esc(label(i))}">${img(i)}</button>`).join('')}</div><p class="small">${l.map(i => esc(label(i))).join('; ')}</p>` : ''}${d.note ? `<p class="small dim">${esc(d.note)}</p>` : ''}</div>`; }).join('')}</div>`;
+  const seg = `<div class="seg" role="group" aria-label="Show"><button data-a="tab" data-id="pack" aria-pressed="${S.tab === 'pack'}">Pack${p.all ? ` <b>${p.done} of ${p.all}</b>` : ''}</button><button data-a="tab" data-id="wear" aria-pressed="${S.tab === 'wear'}">Outfits</button>${p.all ? `<div class="bar"><i style="width:${p.done / p.all * 100}%"></i></div>` : ''}</div>`;
+  return head + seg + `<section class="band"><div class="in two show-${S.tab}">${packUi}${wear}</div></section>`;
+}
+const addExtra = () => `<form data-f="extra" class="row" style="flex-wrap:nowrap"><input id="extraName" aria-label="Add something to pack" placeholder="Add something to pack" autocomplete="off" value="${esc(S.extra || '')}"><button class="btn">Add</button></form>`;
+
+let queued = false, lastHtml = ''; const later = [];
+const after = fn => { later.push(fn); render(); };
+function render() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); later.splice(0).forEach(f => f()); }); } }
+function draw() {
+  rollover();
+  for (const a of document.querySelectorAll('#tabs a')) a.dataset.tab === (S.view === 'trip' ? 'trips' : S.view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  let h;
+  if (S.noDb) h = `<section class="band"><div class="in"><h1>Sign in to open your closet</h1><p>Your clothes are saved privately with this page. Open it from your Claude account to see them.</p></div></section>`;
+  else if (!S.ready) h = `<section class="band"><p>${S.late ? 'Your closet can’t be reached yet. Check your connection. This page keeps trying.' : 'Opening your closet…'}</p></section>`;
+  else if (S.view === 'trips') h = vTrips(); else if (S.view === 'trip') h = vTrip(); else if (!all().length) h = emptyCloset(); else h = S.view === 'closet' ? vCloset() : vToday();
+  if (h === lastHtml) return; lastHtml = h;
+  const f = document.activeElement, inMain = main.contains(f), fid = inMain ? f.id : '', fa = inMain && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null, sel = fid && 'selectionStart' in f ? [f.selectionStart, f.selectionEnd] : null;
+  const X = ['#stRow', '#catRow', '.sugs'].map(q => [q, main.querySelector(q)?.scrollLeft]);
+  main.innerHTML = h;
+  for (const [q, x] of X) if (x && main.querySelector(q)) main.querySelector(q).scrollLeft = x;
+  if (fid && $(fid)) { $(fid).focus({ preventScroll: true }); if (sel?.[0] != null) try { $(fid).setSelectionRange(...sel); } catch {} } else if (fa) refocus(fa);
+}
+const refocus = ([a, id, n]) => [...main.querySelectorAll('[data-a]')].find(e => e.dataset.a === a && e.dataset.id === id && e.dataset.n === n)?.focus({ preventScroll: true });
+function rollover() { const t = today(); if (t !== S.day) { S.day = t; if (S.date < t) S.date = t; } }
+
+/* ---------- dialogs ---------- */
+const DUET = `List every piece of clothing, shoes, bags and accessories you've seen in my photos or that we've discussed. One per line, nothing else on the line:
+name | category | color | warmth (light/medium/warm) | dressiness (casual/smart/dressy) | owned or considering | notes
+Then add my sizes, style preferences, and anything I said I dislike.`;
+const opt = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${t}</option>`).join('');
+const headD = t => `<div class="dhead"><h2 id="dlgTitle">${esc(t)}</h2><button class="x" type="button" data-a="close" aria-label="Close">×</button></div>`;
+const DLG = {
+  add: () => headD('Add clothes') + `<div class="box"><button class="btn go" data-a="photos">Add photos</button><p class="dim">Pick as many as you like. Claude finds each piece, and matches photos to pieces already listed.</p><button class="btn" data-a="new-item">Type one in</button><button class="btn" data-a="paste">Paste a list</button></div>`,
+  filters: () => { const c = (k, v, t, sw) => `<button type="button" class="chip" data-a="f-tog" data-id="${k}:${v}" aria-pressed="${S.f[k].includes(k === 'color' ? v : +v)}">${sw ? `<i class="sw" style="background:${sw}"></i>` : ''}${t}</button>`; return headD('Filter') + `<div class="box"><div class="lab">Warmth<div class="chips">${Object.entries(WARM).map(([v, t]) => c('warm', v, t)).join('')}</div></div><div class="lab">Dressiness<div class="chips">${Object.entries(DRESS).map(([v, t]) => c('dress', v, t)).join('')}</div></div><div class="lab">Color<div class="chips">${Object.entries(FAMS).filter(([v]) => all().some(i => family(i.color) === v)).map(([v, [t, x]]) => c('color', v, t, x)).join('')}</div></div><label for="sort">Sort<select id="sort">${opt({ type: 'By type', least: 'Least recently worn', new: 'Newest first' }, S.sort)}</select></label><div class="dfoot"><button class="btn go" data-a="close">Show ${all().filter(i => fits(i)).length}</button><button class="btn" data-a="f-clear">Clear</button></div></div>`; },
+  item({ id }) {
+    const i = S.items[id] || { cat: S.cat !== 'all' ? S.cat : 'top', warmth: 2, dressiness: 1, state: S.st === 'all' ? 'ready' : S.st, pattern: 'solid', color: '#3a68b5' }, st = id && wearStats(S.days, today())[id], s = stateOf(i), ph = id ? i.photo : S.dlg.photo;
+    const quick = !id ? '' : `<div class="row quick">${{ ready: '<button type="button" class="btn go" data-a="quick" data-id="wash">Put in the wash</button>', wash: '<button type="button" class="btn go" data-a="quick" data-id="ready">It’s clean</button>', order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>', nofit: '<button type="button" class="btn" data-a="quick" data-id="ready">It fits now</button>', replace: '<button type="button" class="btn" data-a="quick" data-id="ready">Ready to wear</button>' }[s]}</div>`;
+    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item"><div class="hero" id="prev">${pic({ ...i, photo: ph })}</div>${quick}
+    <label for="iName">Name<input id="iName" required maxlength="80" value="${esc(i.name || '')}" placeholder="Navy linen shirt" autocomplete="off"></label>
+    <div class="g2"><label for="iCat">Type<select id="iCat">${opt(CATS, i.cat)}</select></label><label for="iState">Status<select id="iState">${opt(STATE, s)}</select></label></div>
+    <label for="iDue" id="dueRow" ${s === 'order' ? '' : 'hidden'}>Expected by<input type="date" id="iDue" value="${esc(i.due || '')}"></label>
+    <div class="g2" id="wishRow" ${s === 'wish' ? '' : 'hidden'}><label for="iPrice">Price<input id="iPrice" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(i.price || '')}"></label><label for="iLink">Link<input id="iLink" type="url" value="${esc(i.link || '')}" placeholder="https://" autocomplete="off"></label></div>${s === 'wish' && /^https:\/\//.test(i.link || '') ? `<div><a class="link" href="${esc(i.link)}" target="_blank" rel="noopener">Open the shop page</a></div>` : ''}
+    <div class="g2 color"><label for="iColorName">Color<input id="iColorName" maxlength="40" value="${esc(i.colorName || '')}" placeholder="Navy" autocomplete="off"></label><label for="iColor">Swatch<input type="color" id="iColor" value="${esc(i.color)}"></label></div>
+    <div class="g2"><label for="iWarm">Warmth<select id="iWarm">${opt(WARM, i.warmth)}</select></label><label for="iDress">Dressiness<select id="iDress">${opt(DRESS, i.dressiness)}</select></label></div>
+    <div class="g2"><label for="iPat">Pattern<select id="iPat">${opt(PATTERN, i.pattern || 'solid')}</select></label><label for="iColor2" id="c2Row" ${(i.pattern || 'solid') === 'solid' ? 'hidden' : ''}>Pattern color<input type="color" id="iColor2" value="${esc(i.color2 || '#2f3444')}"></label></div>
+    <label for="iNotes">Notes<textarea id="iNotes" rows="2" maxlength="300" placeholder="Fit, fabric, how you wear it">${esc(i.notes || '')}</textarea></label>
+    ${st ? `<p class="dim">Worn ${st.n} time${st.n > 1 ? 's' : ''}, last on ${fmt(st.last)}</p>` : ''}
+    <div class="row">${assets ? `<button type="button" class="btn" data-a="item-photo" ${S.dlg.busy ? 'disabled' : ''}>${S.dlg.busy ? 'Saving photo…' : ph ? 'Replace photo' : 'Add a photo'}</button>` : ''}${ph ? '<button type="button" class="link" data-a="item-nophoto">Remove photo</button>' : ''}</div>
+    <div class="dfoot"><button class="btn go">${id ? 'Save changes' : 'Add to closet'}</button>${id ? '<button type="button" class="btn danger" data-a="item-del">Delete</button>' : ''}</div></form>`;
+  },
+  paste: () => headD('Paste a list') + `<form data-f="paste"><p>To bring in what Duet knows, send it this message, then paste its answer below. Any other list works too.</p><div class="note small" id="duetMsg" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(DUET)}</div><div><button type="button" class="btn" data-a="copy-duet">Copy message for Duet</button></div><label for="pText">Your list<textarea id="pText" rows="8" required placeholder="Navy linen shirt | top | navy | light | smart | owned"></textarea></label>${busyHtml('paste')}${errHtml('paste')}<div class="dfoot"><button class="btn go" ${S.jobs.paste ? 'disabled' : ''}>Add these clothes</button></div></form>`,
+  wx: () => { const w = wxFor(S.dlg.arg.date) || {}; return headD('Weather') + `<form data-f="wx"><label for="wHome">Your city<input id="wHome" value="${esc(home() || '')}" placeholder="Oakland, CA" autocomplete="off" maxlength="80"></label>${home() && sample && limits.webSearch ? `<div><button type="button" class="btn" data-a="wx-get">${wxFor(S.dlg.arg.date) ? 'Refresh the forecast' : 'Get the forecast'}</button></div>` : ''}${/^https:\/\//.test(w.source || '') ? `<p class="small">Forecast from <a href="${esc(w.source)}" target="_blank" rel="noopener">${esc(w.source.split('/')[2])}</a></p>` : ''}<p>Or enter ${fmt(S.dlg.arg.date, { weekday: 'long' })} yourself:</p><div class="g2"><label for="wHi">High °F<input id="wHi" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.hi : ''}"></label><label for="wLo">Low °F<input id="wLo" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.lo : ''}"></label><label for="wRain">Rain<select id="wRain">${opt({ 0: 'No', 40: 'Maybe', 80: 'Likely' }, w.manual ? w.rain : 0)}</select></label></div><div class="dfoot"><button class="btn go">Save weather</button></div></form>`; },
+  style: () => headD('Style notes') + `<form data-f="style"><label for="sText">Claude reads this for every outfit and trip<textarea id="sText" rows="8" maxlength="3000" placeholder="I like relaxed fits and navy. No skinny jeans. Shoes size 10.">${esc(style())}</textarea></label><div class="dfoot"><button class="btn go">Save notes</button></div></form>`,
+  trip({ id }) {
+    const t = S.trips[id] || { bag: 'carry', start: addDays(today(), 14), end: addDays(today(), 18) };
+    return headD(id ? 'Edit trip' : 'Plan a trip') + `<form data-f="trip"><label for="tDest">Where<input id="tDest" required maxlength="80" value="${esc(t.dest || '')}" placeholder="Lisbon, Portugal" autocomplete="off"></label><div class="g2"><label for="tStart">Leave<input id="tStart" type="date" required value="${t.start}"></label><label for="tEnd">Return<input id="tEnd" type="date" required value="${t.end}"></label></div><label for="tPlans">Plans<textarea id="tPlans" rows="4" maxlength="1000" placeholder="Two dinners out, a beach day, lots of walking">${esc(t.plans || '')}</textarea></label><label for="tBag">Bag<select id="tBag">${opt({ personal: 'Personal item only', carry: 'Carry-on', checked: 'Checked suitcase', car: 'Going by car' }, t.bag)}</select></label><label class="check"><input type="checkbox" id="tWash" ${t.laundry ? 'checked' : ''}>I can do laundry there</label><p id="tErr" class="danger" role="alert" hidden></p><div class="dfoot"><button class="btn go">${id ? 'Save trip' : sample ? 'Plan this trip' : 'Save trip'}</button>${id ? '<button type="button" class="btn danger" data-a="trip-del">Delete</button>' : ''}</div></form>`;
+  },
+  pick(a) {
+    const swap = a.swap && S.items[a.swap], q = norm(a.q || ''), cat = a.cat || 'all', st = wearStats(S.days, today()), okTrip = a.target.trip && S.trips[a.target.trip] ? new Set(tripReady(S.trips[a.target.trip]).map(i => i.id)) : null;
+    const l = sortItems(own().filter(i => (cat === 'all' || i.cat === cat) && (okTrip ? okTrip.has(i.id) : !off(i) || a.init.includes(i.id)) && !(swap && i.id !== a.swap && a.sel.includes(i.id)) && (!q || q.split(' ').every(w => searchText(i).includes(w))))).sort((x, y) => a.init.includes(y.id) - a.init.includes(x.id));
+    const cats = ['all', ...Object.keys(CATS).filter(c => own().some(i => i.cat === c))];
+    return headD(swap ? `Swap ${label(swap)}` : 'Choose pieces') + `<div class="box"><input id="pQ" type="search" value="${esc(a.q || '')}" placeholder="Search" aria-label="Search pieces" autocomplete="off"><div class="chips scroll" id="pFilters">${cats.map(c => `<button class="chip" type="button" data-a="pick-cat" data-id="${c}" aria-pressed="${c === cat}">${c === 'all' ? 'All' : CATSHORT[c]}</button>`).join('')}</div><div class="tiles" id="pGrid">${l.map(i => tile(i, 'pick', st, a.sel.includes(i.id))).join('') || '<p>Nothing here.</p>'}</div><div class="dfoot">${swap ? `<button class="btn danger" type="button" data-a="pick-remove">Leave it out</button>` : `<button class="btn go" type="button" data-a="pick-done">Save ${a.sel.length} piece${a.sel.length === 1 ? '' : 's'}</button>`}</div></div>`;
+  }
+};
+function drawDlg(keep) {
+  if (!S.dlg) return; const vals = fields(), y = dlg.scrollTop, px = $('pFilters')?.scrollLeft, t = $('toast'), f = document.activeElement, fid = dlg.contains(f) ? f.id : '', fa = dlg.contains(f) && f.dataset.a ? [f.dataset.a, f.dataset.id] : null; document.body.append(t);
+  dlg.innerHTML = DLG[S.dlg.name](S.dlg.arg); if (keep !== false) { fill(vals); itemRows(); } if (!dlg.open) dlg.showModal(); dlg.scrollTop = y; if (px && $('pFilters')) $('pFilters').scrollLeft = px;
+  if (!t.hidden) { dlg.append(t); t.classList.add('indlg'); }
+  if (fid && $(fid)) $(fid).focus({ preventScroll: true }); else if (fa) [...dlg.querySelectorAll('[data-a]')].find(e => e.dataset.a === fa[0] && e.dataset.id === fa[1])?.focus({ preventScroll: true });
+}
+const fields = () => Object.fromEntries([...dlg.querySelectorAll('input[id],textarea[id],select[id]')].map(e => [e.id, e.type === 'checkbox' ? e.checked : e.value]));
+const fill = v => { for (const k in v || {}) { const e = $(k); if (e && dlg.contains(e)) e.type === 'checkbox' ? e.checked = v[k] : e.value = v[k]; } };
+const draft = () => ({ name: $('iName').value.trim(), cat: $('iCat').value, color: $('iColor').value, pattern: $('iPat').value, color2: $('iPat').value === 'solid' ? '' : $('iColor2').value });
+function itemRows() { // keep the form's optional rows and preview in step with what is chosen
+  if (S.dlg?.name !== 'item') return; const s = $('iState').value; $('dueRow').hidden = s !== 'order'; $('wishRow').hidden = s !== 'wish'; $('c2Row').hidden = $('iPat').value === 'solid';
+  const id = S.dlg.arg.id, ph = id ? S.items[id]?.photo : S.dlg.photo; $('prev').innerHTML = pic({ ...draft(), photo: ph });
+}
+function openDlg(name, arg = {}) {
+  const f = document.activeElement, from = S.dlg ? S.dlg.from : main.contains(f) && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null;
+  quiet(); dropDraft(); S.dlg = { name, arg, from }; dlg.innerHTML = ''; drawDlg(false); dlg.scrollTop = 0; snap();
+}
+const dropDraft = () => { if (S.dlg?.photo && !S.dlg.saved) dropPhoto(S.dlg.photo); };
+function closeDlg() { const from = S.dlg?.from; if (S.dlg?.name === 'paste') S.jobs.paste?.ctl.abort(); dropDraft(); S.dlg = null; if (dlg.open) dlg.close(); const t = $('toast'); document.body.append(t); t.classList.remove('indlg'); after(() => { if (from && !S.dlg && !main.contains(document.activeElement)) refocus(from); }); snap(); }
+dlg.addEventListener('cancel', e => { e.preventDefault(); closeDlg(); });
+let downOut = false; dlg.addEventListener('pointerdown', e => downOut = e.target === dlg);
+dlg.addEventListener('click', e => { if (e.target === dlg && downOut && ['pick', 'add', 'filters'].includes(S.dlg?.name)) closeDlg(); });
+const vv = window.visualViewport, fitDlg = () => { const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop); dlg.style.setProperty('--kb', (kb > 60 ? kb : 0) + 'px'); dlg.style.setProperty('--vh', vv.height + 'px'); };
+if (vv) { vv.addEventListener('resize', fitDlg); vv.addEventListener('scroll', fitDlg); fitDlg(); }
+
+/* Where a pick lands: a day, an idea or a trip day. The date is fixed when the picker opens. */
+function setDay(d, items, extra = {}) { items = items.filter(has); if (!items.length) return clearDay(d); return put('days', d, { ...bare(S.days[d] || {}), ...extra, items, at: Date.now() }); }
+function clearDay(d) { const old = S.days[d]; if (!old) return; del('days', d); toast('Outfit cleared.', () => put('days', d, bare(old))); }
+function openPick(target, sel, swap) { sel = (sel || []).filter(has); openDlg('pick', { target, sel, init: sel, swap, cat: swap ? S.items[swap]?.cat : 'all', q: '' }); }
+function savePick(sel) {
+  const { target: t, init } = S.dlg.arg; sel = sel.filter(has); closeDlg();
+  if (t.idea) { const l = ideasFor(t.date); if (!l.some(o => sugKey(o) === t.idea)) return toast('Those ideas have been replaced by new ones.'); return setIdeas(t.date, l.map(o => sugKey(o) === t.idea ? { ...o, items: sel } : o).filter(o => o.items.length)); }
+  if (t.trip) { const tr = S.trips[t.trip]; if (!tr || S.jobs['trip-' + t.trip]) return toast('The trip is being planned. Try again when it’s done.'); const gone = init.filter(i => !sel.includes(i)), days = tr.days.map(d => d.date === t.date ? { ...d, items: sel } : d), left = new Set(packIds({ ...tr, days }, has)); return tripSave(tr.id, { days }, Object.fromEntries(gone.filter(i => !left.has(i)).map(i => [i, false]))); }
+  setDay(t.date, sel, sel.join() === init.join() ? {} : { why: '' });
+}
+// "packed" is merged key by key in storage, so it is written that way here too.
+function tripSave(id, data, ticks = {}) { const t = S.trips[id]; return t && change('trips', id, { ...t, ...data, packed: { ...t.packed, ...ticks } }, 'update', { ...data, packed: ticks }); }
+async function setStates(list) { const old = list.map(([id]) => [id, { state: stateOf(S.items[id]), due: S.items[id].due || '', notes: S.items[id].notes || '' }]); list.forEach(([id, d]) => patch('items', id, d)); return () => old.forEach(([id, d]) => patch('items', id, d)); }
+
+/* ---------- actions ---------- */
+const copy = async (text, ok) => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { toast('Copying was blocked. Select the text and copy it by hand.'); } };
+const locked = () => { if (!S.jobs['trip-' + S.tripId]) return false; toast('Wait for the plan to finish, or tap Stop.'); return true; };
+const A = {
+  stop: key => S.jobs[key]?.ctl.abort(), close: () => closeDlg(), none() {},
+  day: id => { S.date = id; render(); }, occ: id => { S.occ = id; render(); }, tab: id => { S.tab = id; render(); }, 'edit-list': () => { S.editList = !S.editList; render(); },
+  suggest: () => { if (!canSave()) return; if (!wearable().length) return toast('Nothing is ready to wear. Change a piece’s status in your closet first.'); suggest(); },
+  wear: k => {
+    if (!canSave()) return; const d = S.date, l = ideasFor(d), n = l.findIndex(o => sugKey(o) === k), o = l[n], old = S.days[d]; if (!o) return;
+    put('days', d, { items: o.items, name: o.name, why: o.why, occ: S.occ, at: Date.now() }); setIdeas(d, l.filter(x => x !== o)); scrollTo({ top: 0 });
+    toast(`Outfit saved for ${d === today() ? 'today' : fmt(d, { weekday: 'long' })}.`, () => { old ? put('days', d, bare(old)) : del('days', d); const c = ideasFor(d); if (!c.some(x => sugKey(x) === k)) setIdeas(d, [...c.slice(0, n), o, ...c.slice(n)].slice(0, 6)); });
+  },
+  'wash-day': async () => { if (!canSave()) return; const l = pieces(S.days[S.date].items).filter(i => ['top', 'tee', 'basic', 'active'].includes(i.cat) && !off(i)); if (!l.length) return toast('No shirts or tees here to wash. Open a piece in your closet to mark it.'); const undo = await setStates(l.map(i => [i.id, { state: 'wash' }])); toast(`${l.map(label).join(', ')}: in the wash.`, undo); },
+  'use-trip': id => canSave() && setDay(S.date, S.trips[id].days.find(x => x.date === S.date).items, { name: 'Trip outfit', why: '' }),
+  'edit-day': () => canSave() && openPick({ date: S.date }, S.days[S.date]?.items), 'swap-day': id => canSave() && openPick({ date: S.date }, S.days[S.date].items, id), 'clear-day': () => canSave() && clearDay(S.date),
+  'swap-sug': (id, b) => canSave() && openPick({ date: S.date, idea: b.dataset.n }, ideasFor(S.date).find(o => sugKey(o) === b.dataset.n)?.items, id),
+  'edit-tripday': (id, b) => { if (!canSave() || locked()) return; const d = S.trips[S.tripId].days[b.dataset.n]; openPick({ trip: S.tripId, date: d.date }, d.items, id); },
+  'pick-cat': c => { S.dlg.arg.cat = c; drawDlg(); }, 'pick-done': () => savePick(S.dlg.arg.sel), 'pick-remove': () => savePick(S.dlg.arg.sel.filter(i => i !== S.dlg.arg.swap)),
+  pick: id => { const a = S.dlg.arg; if (a.swap) return savePick(a.sel.map(i => i === a.swap ? id : i)); a.sel = a.sel.includes(id) ? a.sel.filter(i => i !== id) : [...a.sel, id]; drawDlg(); },
+  'wx-edit': () => canSave() && openDlg('wx', { date: S.date }), 'wx-get': () => { closeDlg(); work('wx', 'Checking the weather…', homeWeather); }, style: () => canSave() && openDlg('style'),
+  add: () => canSave() && openDlg('add'), photos: () => canSave() && $('photoInput').click(), paste: () => canSave() && openDlg('paste'), 'new-item': () => canSave() && openDlg('item'), item: id => openDlg('item', { id }),
+  st: id => { S.st = id; toGrid(); }, cat: id => { S.cat = id; toGrid(); }, fold: () => { S.open = !S.open; render(); }, filters: () => openDlg('filters'),
+  'f-tog': id => { const [k, v] = id.split(':'), x = k === 'color' ? v : +v, l = S.f[k]; S.f = { ...S.f, [k]: l.includes(x) ? l.filter(y => y !== x) : [...l, x] }; drawDlg(); render(); },
+  'f-off': id => { const [k, v] = id.split(':'); S.f = { ...S.f, [k]: S.f[k].filter(y => String(y) !== v) }; render(); }, 'f-clear': () => { S.f = { warm: [], dress: [], color: [] }; S.q = ''; S.cat = 'all'; S.sort = 'type'; if (S.dlg) closeDlg(); lastHtml = ''; if ($('q')) $('q').value = ''; render(); },
+  'wash-done': async () => { if (!canSave()) return; const l = own().filter(i => i.state === 'wash'); const undo = await setStates(l.map(i => [i.id, { state: 'ready' }])); toast(`${l.length} piece${l.length > 1 ? 's' : ''} back in your closet.`, undo); },
+  quick: async to => { if (!canSave()) return; const id = S.dlg.arg.id, i = S.items[id], d = { state: to, due: '' }; if (['order', 'wish'].includes(i.state)) d.notes = arrived(i.notes); closeDlg(); const undo = await setStates([[id, d]]); toast(`${label(i)}: ${STATE[to].toLowerCase()}.`, undo); },
+  'item-photo': () => $('onePhoto').click(),
+  'item-nophoto': () => { const id = S.dlg.arg.id; if (!id) { dropPhoto(S.dlg.photo); S.dlg.photo = null; return drawDlg(); } const p = S.items[id].photo; let kept = false; patch('items', id, { photo: null }); drawDlg(); toast('Photo removed.', () => { kept = true; patch('items', id, { photo: p }); if (S.dlg?.name === 'item') drawDlg(); }); setTimeout(() => { if (!kept && S.items[id]?.photo !== p) dropPhoto(p); }, 9000); },
+  'item-del': () => { if (!canSave()) return; const id = S.dlg.arg.id, old = bare(S.items[id]); closeDlg(); del('items', id); let kept = false; toast(`${label(old)} deleted.`, () => { kept = true; put('items', id, old); }); if (old.photo) setTimeout(() => { if (!kept && !S.items[id]) dropPhoto(old.photo); }, 9000); },
+  'q-stop': () => { S.queue.stop = true; S.queue.ctl?.abort(); }, 'q-go': () => runQueue(), 'q-close': () => { S.queue = null; drawQueue(); },
+  'copy-duet': () => copy(DUET, 'Copied. Paste it into Duet.'),
+  'new-trip': () => canSave() && openDlg('trip'), 'edit-trip': () => canSave() && !locked() && openDlg('trip', { id: S.tripId }), 'plan-trip': () => canSave() && planTrip(S.tripId),
+  'trip-del': () => { const id = S.dlg.arg.id, old = bare(S.trips[id]); closeDlg(); location.hash = 'trips'; del('trips', id); toast(`${old.dest} deleted.`, () => put('trips', id, old)); },
+  unpack: id => { if (!canSave() || locked()) return; const t = S.trips[S.tripId], was = !!t.packed?.[id], trav = (t.travel || []).includes(id), on = new Set((t.days || []).filter(d => d.items?.includes(id)).map(d => d.date)), rm = l => (l || []).filter(i => i !== id); tripSave(t.id, { travel: rm(t.travel), days: (t.days || []).map(d => ({ ...d, items: rm(d.items) })) }, { [id]: false }); toast(`${label(S.items[id])} taken out of every day.`, () => { const c = S.trips[t.id]; if (c) tripSave(t.id, { travel: trav ? [...rm(c.travel), id] : c.travel || [], days: c.days.map(d => on.has(d.date) ? { ...d, items: [...rm(d.items), id] } : d) }, { [id]: was }); }); },
+  unextra: id => { if (!canSave() || locked()) return; const t = S.trips[S.tripId], n = t.extras.findIndex(e => e.id === id), e = t.extras[n], was = !!t.packed?.[id]; tripSave(t.id, { extras: t.extras.filter(x => x.id !== id) }, { [id]: false }); toast(`${e.name} removed.`, () => { const c = (S.trips[t.id]?.extras || []).filter(x => x.id !== id); tripSave(t.id, { extras: [...c.slice(0, n), e, ...c.slice(n)] }, { [id]: was }); }); },
+  untick: () => { const t = S.trips[S.tripId], old = { ...t.packed }; tripSave(t.id, {}, Object.fromEntries(Object.keys(old).map(k => [k, false]))); toast('Everything unticked.', () => tripSave(t.id, {}, old)); },
+  'copy-list': () => { const t = S.trips[S.tripId]; copy([`Packing for ${t.dest}`, ...pieces(packIds(t, has)).map(i => '- ' + label(i)), ...(t.extras || []).map(e => `- ${e.name}${e.qty > 1 ? ' × ' + e.qty : ''}`)].join('\n'), 'Packing list copied.'); }
+};
+const toGrid = () => after(() => { const s = main.querySelector('.stick'), y = s && s.getBoundingClientRect().top; if (s && scrollY > 0 && y <= 60) scrollTo(0, main.querySelector('#grid').getBoundingClientRect().top + scrollY - s.offsetHeight - s.offsetTop * 0 - 70); main.querySelectorAll('.chips.scroll [aria-pressed=true]').forEach(c => { const p = c.parentNode; if (c.offsetLeft < p.scrollLeft || c.offsetLeft + c.offsetWidth > p.scrollLeft + p.clientWidth) p.scrollLeft = c.offsetLeft - 40; }); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
+  A[a]?.(b.dataset.id, b);
+});
+document.addEventListener('input', e => {
+  const t = e.target; if (t.id === 'planText') S.plan = t.value; else if (t.id === 'extraName') S.extra = t.value; else if (t.id === 'q') { S.q = t.value; render(); }
+  else if (t.id === 'pQ') { S.dlg.arg.q = t.value; const p = t.selectionStart; drawDlg(); try { $('pQ').setSelectionRange(p, p); } catch {} }
+  else if (t.id === 'iColorName') { const h = colorHex('', t.value); if (h !== '#8a8f9c') $('iColor').value = h; itemRows(); }
+  else if (t.id === 'iName') { const c = !S.dlg.arg.id && !S.dlg.catSet && guessCat(t.value); if (c) $('iCat').value = c; itemRows(); }
+  else if (['iColor', 'iColor2'].includes(t.id)) itemRows();
+  snap();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'sort') { S.sort = t.value; render(); }
+  else if (['iState', 'iCat', 'iPat'].includes(t.id)) { if (t.id === 'iCat') S.dlg.catSet = true; itemRows(); }
+  else if (t.dataset.c === 'pack') { if (!canSave()) return t.checked = !t.checked; tripSave(S.tripId, {}, { [t.dataset.id]: t.checked }); }
+  else if (t.id === 'photoInput') { const f = [...t.files]; t.value = ''; if (S.dlg?.name === 'add') closeDlg(); addPhotos(f); }
+  else if (t.id === 'tStart' && $('tEnd').value < t.value) $('tEnd').value = addDays(t.value, 3);
+  else if (t.id === 'onePhoto' && t.files[0]) { const f = t.files[0]; t.value = ''; onePhoto(f); }
+});
+async function onePhoto(f) { // the upload belongs to the dialog that started it, whatever is open when it ends
+  const d = S.dlg, id = d?.arg.id; if (d?.name !== 'item') return; d.busy = true; drawDlg();
+  d.wait = upload(f).then(async photo => {
+    if (id) { const old = S.items[id]?.photo; if (await patch('items', id, { photo })) dropPhoto(old); else dropPhoto(photo); }
+    else if (S.dlg === d) { dropPhoto(d.photo); d.photo = photo; } else dropPhoto(photo);
+  }).catch(() => toast('That photo couldn’t be saved. Try a JPEG or PNG.')).finally(() => { d.busy = false; if (S.dlg === d) drawDlg(); });
+}
+const F = {
+  async item(form) {
+    if (!canSave()) return; const D = S.dlg, id = D.arg.id, v = draft(); if (!v.name) return $('iName').focus(); if (D.saving) return;
+    const s = $('iState').value, link = $('iLink').value.trim(), d = { ...v, state: s, due: s === 'order' ? $('iDue').value : '', warmth: +$('iWarm').value, dressiness: +$('iDress').value, colorName: $('iColorName').value.trim(), notes: $('iNotes').value.trim(), price: +$('iPrice').value || null, link: /^https:\/\//.test(link) ? link : '' };
+    if (D.busy && !id) { D.saving = true; form.querySelector('.go').textContent = 'Saving photo…'; await D.wait; D.saving = false; if (S.dlg !== D) return; }
+    if (id) patch('items', id, d); else { D.saved = true; put('items', uid(), { ...d, ...(D.photo ? { photo: D.photo } : {}), at: Date.now() }); }
+    closeDlg(); toast(id ? 'Changes saved.' : `${v.name} added.`);
+  },
+  paste() { const t = $('pText').value; if (t.trim()) addList(t); },
+  wx() {
+    const h = $('wHome').value.trim(), hi = $('wHi').value, lo = $('wLo').value, date = S.dlg.arg.date, moved = h !== home();
+    if (moved) { for (const d in S.wx) if (!S.wx[d].manual) delete S.wx[d]; savePrefs({ home: h }); }
+    if (hi !== '' || lo !== '') { const x = +(hi === '' ? +lo + 12 : hi), y = +(lo === '' ? +hi - 12 : lo); S.wx[date] = { hi: Math.max(x, y), lo: Math.min(x, y), rain: +$('wRain').value, sky: '', manual: true, at: Date.now() }; } else if (S.wx[date]?.manual) delete S.wx[date];
+    saveWx(); closeDlg(); if (h && moved && sample && limits.webSearch) work('wx', 'Checking the weather…', homeWeather);
+  },
+  style() { savePrefs({ style: $('sText').value.trim() }); closeDlg(); toast('Style notes saved.'); },
+  trip() {
+    if (!canSave()) return; const id = S.dlg.arg.id, start = $('tStart').value, end = $('tEnd').value, er = m => { $('tErr').textContent = m; $('tErr').hidden = false; };
+    if (!start || !end || end < start) return er('The return date must be on or after the day you leave.'); if (span(start, end) > 20) return er('Trips can be up to 21 days. Split a longer one in two.'); if (!id && end < today()) return er('Those dates have already passed.');
+    const d = { dest: $('tDest').value.trim(), start, end, plans: $('tPlans').value.trim(), bag: $('tBag').value, laundry: $('tWash').checked }; if (!d.dest) return er('Add a destination.');
+    if (id) {
+      const t = S.trips[id], shift = span(t.start, start), sameLen = span(t.start, t.end) === span(start, end), old = { dest: t.dest, start: t.start, end: t.end, plans: t.plans, bag: t.bag, laundry: t.laundry, days: t.days || [] };
+      const by = Object.fromEntries((t.days || []).map(x => sameLen && shift ? [addDays(x.date, shift), { ...x, wx: null }] : [x.date, x])), dates = range(start, end), lost = (t.days || []).length && Object.keys(by).some(k => !dates.includes(k) && by[k].items?.length);
+      if (d.dest !== t.dest) for (const k in by) by[k] = { ...by[k], wx: null };
+      patch('trips', id, { ...d, days: dates.map(x => ({ ...(by[x] || { plan: '', note: '', items: [], wx: null }), date: x })) }); closeDlg();
+      return toast(lost ? 'Trip saved. Outfits outside the new dates were removed.' : t.planned ? 'Trip saved. Your outfits are kept. Plan again for new ones.' : 'Trip saved.', () => patch('trips', id, old));
+    }
+    const n = uid(); put('trips', n, { ...d, days: range(start, end).map(x => ({ date: x, plan: '', note: '', items: [], wx: null })), extras: [], travel: [], packed: {}, gaps: [], at: Date.now() }); closeDlg(); S.tab = 'pack'; location.hash = 'trip-' + n;
+    if (sample) planTrip(n);
+  },
+  extra() { if (!canSave() || locked()) return; const n = $('extraName').value.trim(); if (!n) return; const t = S.trips[S.tripId], id = 'x-' + slug(n); S.extra = ''; $('extraName').value = ''; if ((t.extras || []).some(e => e.id === id)) return toast('That’s already on the list.'); patch('trips', t.id, { extras: [...(t.extras || []), { id, name: clip(n, 80), qty: 1, group: 'Other', mine: true }] }); }
+};
+document.addEventListener('submit', e => { e.preventDefault(); document.activeElement?.blur?.(); F[e.target.dataset.f]?.(e.target); });
+
+function route() {
+  const h = location.hash.slice(1), was = S.view + S.tripId;
+  if (h.startsWith('trip-')) { S.view = 'trip'; S.tripId = h.slice(5); } else { S.view = ['closet', 'trips'].includes(h) ? h : 'today'; S.tripId = null; }
+  if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; scrollTo(0, 0); } render(); snap();
+}
+addEventListener('hashchange', route);
+const tick = () => { if (S.ready && today() !== S.day) render(); };
+document.addEventListener('visibilitychange', () => document.hidden || tick()); setInterval(tick, 30000);
+
+/* keep unsaved typing across a page update */
+const snap = () => window.claude?.hot?.snapshot(() => ({ date: S.date, occ: S.occ, plan: S.plan, extra: S.extra, st: S.st, cat: S.cat, f: S.f, q: S.q, sort: S.sort, tab: S.tab, dlg: S.dlg ? { name: S.dlg.name, arg: S.dlg.arg } : null, vals: S.dlg ? fields() : null }));
+document.body.insertAdjacentHTML('afterbegin', clipDefs());
+async function start(d) {
+  if (d?.date) { const { dlg: o, vals, ...rest } = d; Object.assign(S, rest); if (S.date < today()) S.date = today(); S.back = o ? { o, vals } : null; }
+  route(); snap();
+  const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
+  connected = Promise.all([use('assets').then(a => { assets = a; }), use('sample').then(async x => { if (x) { limits = await x.limits().catch(() => ({})) || {}; sample = x; } })]).then(render);
+  db = await use('db'); if (!db) { S.noDb = true; return render(); }
+  subscribe();
+  if (S.back) { const t = setInterval(() => { if (!S.ready) return; clearInterval(t); S.dlg = S.back.o; drawDlg(false); fill(S.back.vals); }, 200); }
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
