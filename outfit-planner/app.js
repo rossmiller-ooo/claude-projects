@@ -48,7 +48,7 @@ const all = () => Object.values(S.items), stateOf = i => i.state || 'ready', own
 const tripReady = t => own().filter(i => ['ready', 'wash'].includes(stateOf(i)) || (i.state === 'order' && i.due && i.due < t.start));
 const has = id => !!S.items[id], off = i => stateOf(i) !== 'ready', style = () => S.prefs.main?.style || '', home = () => S.prefs.main?.home || '';
 const today = () => iso(new Date()), pieces = ids => sortItems((ids || []).map(i => S.items[i]).filter(Boolean));
-const img = it => it.photo ? `<img src="/_blob/${esc(it.photo)}" alt="" loading="lazy">` : garment(it);
+const img = it => garment(it); // drawings everywhere; the real photo shows only on the piece's own page
 const pic = it => `<span class="pic">${img(it)}</span>`, thumb = it => `<span class="thumb">${img(it)}</span>`;
 const STAG = { wash: 'In the wash', order: 'On order', nofit: 'Doesn’t fit', replace: 'Replace', wish: 'Considering' };
 const dropPhoto = id => { if (id && assets) assets.delete(id).catch(() => {}); };
@@ -204,7 +204,7 @@ async function readBatch(q) {
   if (blobs.length && sample && limits.images) try {
     const r = await sample.json(`These are ${blobs.length} photo(s) someone is adding to their digital closet. List the clothes, shoes, bags and accessories in them. Describe only the items, never the person.
 - One entry per separate item. If an item appears in several photos, list it once using the clearest photo. In a photo of a full outfit, list each clearly visible piece.
-- "photo" is the photo number, starting at 1. Ignore things in the background that aren't being shown.
+- "photo" is the photo number, starting at 1. "box" is [left, top, right, bottom] around that item in percent of the photo. Ignore things in the background that aren't being shown.
 - "own" is false only when the photo is plainly a shop page, ad or product listing.
 - If an item is clearly the same as one already in the closet list below, set "match" to its key. Look for matches first, above all among pieces on order. Same brand and type in another color is not a match.
 - ${FIELDS}
@@ -212,11 +212,12 @@ async function readBatch(q) {
 - ${ARTSPEC}
 Already in the closet (key | name | type | color | warmth | dressiness | notes):
 ${known.length ? c.text : 'nothing yet'}
-Reply with only a JSON array: [{"photo":1,"name":"","cat":"top","colorName":"navy","color":"#1f2d52","color2":"","pattern":"solid","warmth":1,"dressiness":2,"own":true,"notes":"","art":{"parts":["buttons"]},"match":""}]. Use [] if there are no clothes.`, { images: blobs, signal: q.ctl.signal, cache: false });
-    rows = (Array.isArray(r) ? r : r?.items || []).map(x => ({ id: uid(), it: cleanItem(x), art: cleanArt(x?.art), cam: cam[clampInt(x?.photo, 1, blobs.length, 1) - 1], match: c.ids([x?.match])[0] })).filter(x => x.it);
+Reply with only a JSON array: [{"photo":1,"box":[10,5,90,60],"name":"","cat":"top","colorName":"navy","color":"#1f2d52","color2":"","pattern":"solid","warmth":1,"dressiness":2,"own":true,"notes":"","art":{"parts":["buttons"]},"match":""}]. Use [] if there are no clothes.`, { images: blobs, signal: q.ctl.signal, cache: false });
+    rows = (Array.isArray(r) ? r : r?.items || []).map(x => ({ id: uid(), it: cleanItem(x), art: cleanArt(x?.art), cam: cam[clampInt(x?.photo, 1, blobs.length, 1) - 1], match: c.ids([x?.match])[0], n: clampInt(x?.photo, 1, blobs.length, 1) - 1, box: x?.box })).filter(x => x.it);
+    for (const x of rows) { x.blob = blobs[x.n]; if (rows.filter(y => y.n === x.n).length < 2) x.box = null; } // crop only when one photo shows several pieces
     if (!rows.length) bad = batch.length;
   } catch (e) { if (!['refused', 'image_rejected'].includes(e?.code)) throw e; bad = batch.length; }
-  else rows = blobs.map(blob => ({ id: uid(), it: cleanItem({ name: 'New piece', cat: 'top', dressiness: 1 }), blob })); // no Claude here, so the photo itself is kept
+  else rows = blobs.map(blob => ({ id: uid(), it: cleanItem({ name: 'New piece', cat: 'top', dressiness: 1 }), blob }));
   q.rows.push(...rows); q.bad += bad; q.files.splice(0, batch.length); q.done += batch.length;
 }
 async function runQueue() { // each piece leaves the queue only once it is saved, so resuming never repeats one
@@ -225,9 +226,9 @@ async function runQueue() { // each piece leaves the queue only once it is saved
     while ((q.rows.length || q.files.length) && !q.stop) {
       if (!q.rows.length) { await readBatch(q); drawQueue(); continue; }
       const x = q.rows[0], old = x.match && S.items[x.match];
-      if (x.blob && assets) x.photo ||= await upload(x.blob);
+      if (x.blob && assets && !old?.photo) x.photo ||= await upload(x.blob, x.box);
       if (old) { // redraw it from the photo unless it was drawn from one before; a new picture of something ordered means it is here
-        const here = x.cam && ['order', 'wish'].includes(old.state), d = { ...(old.art ? {} : { color: x.it.color, color2: x.it.color2, pattern: x.it.pattern, ...(x.art ? { art: x.art } : {}) }), ...(here ? { state: 'ready', due: '', notes: arrived(old.notes, old.state) } : {}) };
+        const here = x.cam && ['order', 'wish'].includes(old.state), d = { ...(old.art ? {} : { color: x.it.color, color2: x.it.color2, pattern: x.it.pattern, ...(x.art ? { art: x.art } : {}) }), ...(here ? { state: 'ready', due: '', notes: arrived(old.notes, old.state) } : {}), ...(x.photo ? { photo: x.photo } : {}) };
         if (Object.keys(d).length && !await patch('items', old.id, d)) throw { code: 'unavailable' }; here ? q.arrived++ : q.matched++; if (old.state === 'wish' && !here) q.wished++; q.last = old.id;
       } else { q.last = x.id; if (!await put('items', x.id, { ...x.it, ...(x.art ? { art: x.art } : {}), ...(x.photo ? { photo: x.photo } : {}), at: Date.now() })) throw { code: 'unavailable' }; q.added++; reveal(x.it); }
       q.rows.shift(); drawQueue();
@@ -390,12 +391,12 @@ Then add my sizes, style preferences, and anything I said I dislike.`;
 const opt = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${t}</option>`).join('');
 const headD = t => `<div class="dhead"><h2 id="dlgTitle">${esc(t)}</h2><button class="x" type="button" data-a="close" aria-label="Close">×</button></div>`;
 const DLG = {
-  add: () => headD('Add clothes') + `<div class="box"><button class="btn go" data-a="camera">Take a picture</button><p class="dim">Lay the piece flat or hang it up. Claude names it and makes a drawing of it for your closet.</p><button class="btn" data-a="photos">Choose photos you have</button><button class="btn" data-a="new-item">Type one in</button><button class="btn" data-a="paste">Paste a list</button></div>`,
+  add: () => headD('Add clothes') + `<div class="box"><button class="btn go" data-a="camera">Take a picture</button><p class="dim">Lay the piece flat or hang it up. Claude names it and draws it for your closet. Your picture is kept on the piece’s own page.</p><button class="btn" data-a="photos">Choose photos you have</button><button class="btn" data-a="new-item">Type one in</button><button class="btn" data-a="paste">Paste a list</button></div>`,
   filters: () => { const c = (k, v, t, sw) => `<button type="button" class="chip" data-a="f-tog" data-id="${k}:${v}" aria-pressed="${S.f[k].includes(k === 'color' ? v : +v)}">${sw ? `<i class="sw" style="background:${sw}"></i>` : ''}${t}</button>`; return headD('Filter') + `<div class="box"><div class="lab">Warmth<div class="chips">${Object.entries(WARM).map(([v, t]) => c('warm', v, t)).join('')}</div></div><div class="lab">Dressiness<div class="chips">${Object.entries(DRESS).map(([v, t]) => c('dress', v, t)).join('')}</div></div><div class="lab">Color<div class="chips">${Object.entries(FAMS).filter(([v]) => all().some(i => famsOf(i).includes(v))).map(([v, [t, x]]) => c('color', v, t, x)).join('')}</div></div><label for="sort">Sort<select id="sort">${opt({ type: 'By type', least: 'Least recently worn', new: 'Newest first' }, S.sort)}</select></label><div class="dfoot"><button class="btn go" data-a="close">Show ${all().filter(i => fits(i)).length}</button><button class="btn" data-a="f-clear">Clear</button></div></div>`; },
   item({ id }) {
     const i = S.items[id] || { cat: S.cat !== 'all' ? S.cat : 'top', warmth: 2, dressiness: 1, state: S.st === 'all' ? 'ready' : S.st, pattern: 'solid', color: '#3a68b5' }, st = id && wearStats(S.days, today())[id], s = stateOf(i), ph = id ? i.photo : S.dlg.photo;
     const quick = !id ? '' : `<div class="row quick">${{ ready: '<button type="button" class="btn go" data-a="quick" data-id="wash">Put in the wash</button>', wash: '<button type="button" class="btn go" data-a="quick" data-id="ready">It’s clean</button>', order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>', nofit: '<button type="button" class="btn" data-a="quick" data-id="ready">It fits now</button>', replace: '<button type="button" class="btn" data-a="quick" data-id="ready">Ready to wear</button>' }[s]}</div>`;
-    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="hero" id="prev">${pic({ ...i, photo: ph })}</div>${quick}
+    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div>${quick}
     <label for="iName">Name<input id="iName" required maxlength="80" value="${esc(i.name || '')}" placeholder="Navy linen shirt" autocomplete="off"></label>
     <div class="g2"><label for="iCat">Type<select id="iCat">${opt(CATS, i.cat)}</select></label><label for="iState">Status<select id="iState">${opt(STATE, s)}</select></label></div>
     <label for="iDue" id="dueRow" ${s === 'order' ? '' : 'hidden'}>Expected by<input type="date" id="iDue" value="${esc(i.due || '')}"></label>
@@ -433,7 +434,7 @@ const fill = v => { for (const k in v || {}) { const e = $(k); if (e && e !== do
 const draft = () => ({ name: $('iName').value.trim(), cat: $('iCat').value, color: $('iColor').value, pattern: $('iPat').value, color2: $('iPat').value === 'solid' ? '' : $('iColor2').value });
 function itemRows() { // keep the form's optional rows and preview in step with what is chosen
   if (S.dlg?.name !== 'item') return; const s = $('iState').value; $('dueRow').hidden = s !== 'order'; $('wishRow').hidden = s !== 'wish'; $('c2Row').hidden = $('iPat').value === 'solid';
-  const id = S.dlg.arg.id, ph = id ? S.items[id]?.photo : S.dlg.photo; $('prev').innerHTML = pic({ ...draft(), art: S.items[id]?.art, photo: ph });
+  $('prev').innerHTML = pic({ ...draft(), dressiness: +$('iDress').value, art: S.items[S.dlg.arg.id]?.art });
 }
 function openDlg(name, arg = {}) {
   const f = document.activeElement, from = S.dlg ? S.dlg.from : main.contains(f) && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null;
@@ -493,6 +494,7 @@ const A = {
     const d = { ...v, name: v.name || i.name, state: to, due: '', notes: arrived(v.notes, stateOf(i)) }, old = Object.fromEntries(Object.keys(d).map(k => [k, i[k] ?? (k === 'price' ? null : k === 'state' ? 'ready' : '')]));
     closeDlg(); patch('items', id, d); toast(`${label(d)}: ${STATE[to].toLowerCase()}.`, () => patch('items', id, old));
   },
+  'photo-big': (_, b) => { const on = dlg.querySelector('.looks').classList.toggle('big'); dlg.querySelector('.real').setAttribute('aria-expanded', on); },
   'item-photo': () => $('onePhoto').click(),
   'item-nophoto': () => { const id = S.dlg.arg.id; if (!id) { dropPhoto(S.dlg.photo); S.dlg.photo = null; return drawDlg(); } const p = S.items[id].photo; let kept = false; patch('items', id, { photo: null }); drawDlg(); toast('Photo removed.', () => { kept = true; patch('items', id, { photo: p }); if (S.dlg?.name === 'item') drawDlg(); }); setTimeout(() => { if (!kept && S.items[id]?.photo !== p) dropPhoto(p); }, 9000); },
   'item-del': () => { if (!canSave()) return; const id = S.dlg.arg.id, old = bare(S.items[id]); closeDlg(); del('items', id); let kept = false; toast(`${label(old)} removed from your closet.`, () => { kept = true; put('items', id, old); }); if (old.photo) setTimeout(() => { if (!kept && !S.items[id]) dropPhoto(old.photo); }, 9000); },
