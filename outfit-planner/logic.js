@@ -1,6 +1,6 @@
 // Pure helpers: no page or storage access, so they can be tested on their own.
 const CATS = { top: 'Shirts', tee: 'T-shirts and henleys', knit: 'Sweaters and hoodies', layer: 'Jackets and overshirts', bottom: 'Pants and shorts', dress: 'Dresses and suits', shoes: 'Shoes', accessory: 'Accessories', bag: 'Bags', active: 'Swim and sport', basic: 'Socks, underwear, sleep' };
-const STATE = { ready: 'Ready to wear', wash: 'In the wash', order: 'On order', nofit: 'Doesn’t fit', replace: 'Needs replacing', wish: 'Considering buying' };
+const STATE = { ready: 'Ready to wear', wash: 'In the wash', order: 'On order', replace: 'Needs replacing', wish: 'Considering buying' };
 const PATTERN = { solid: 'Solid', plaid: 'Plaid', windowpane: 'Windowpane', stripe: 'Stripe', quilt: 'Quilted', knit: 'Chunky knit', fleck: 'Flecked' };
 const WARM = { 1: 'Light', 2: 'Medium', 3: 'Warm' };
 const DRESS = { 1: 'Casual', 2: 'Smart', 3: 'Dressy' };
@@ -43,7 +43,18 @@ function splitPrice(price, notes) {
   return { price: p > 0 ? p : null, notes: m ? n.replace(m[0], '').replace(/^[\s,;]+|[\s,;]+$/g, '').replace(/,\s*,/g, ',') : n };
 }
 // Drops notes that stop being true when a piece changes status: "due Jan 4", "too tight", "stained, replace".
-const STALE = { nofit: /\btoo (tight|small|big|large|short|long|loose)|doesn.t fit|wear open/i, replace: /replac|stained|worn out/i }, ARRIVE = /^(on order|due\b|arriv|sold out|watching|on hold|try |then )/i;
+const WHY = { small: 'Too small or tight', big: 'Too big', worn: 'Worn out', stain: 'Stained', torn: 'Torn or broken', style: 'Not my style now', other: 'Other' };
+const guessWhy = notes => { const t = String(notes || '').toLowerCase(); return /\btoo (tight|small|short)|doesn.t fit/.test(t) ? 'small' : /\btoo (big|large|long|loose)/.test(t) ? 'big' : /stain/.test(t) ? 'stain' : /\btorn|\bhole|\brip|broken/.test(t) ? 'torn' : /worn out|threadbare/.test(t) ? 'worn' : ''; };
+const whyOf = i => i.why === 'other' ? i.whyText || WHY.other : WHY[i.why] || '';
+// "Doesn't fit" used to be a status of its own. Pieces saved that way, or before reasons existed, get one from their notes.
+const fixState = i => i.state === 'nofit' || (i.state === 'replace' && i.why === undefined) ? { ...i, state: 'replace', why: i.why || guessWhy(i.notes) || (i.state === 'nofit' ? 'small' : '') } : i;
+const httpsUrl = u => { try { const x = new URL(String(u || '').trim().replace(/^http:/i, 'https:')); return x.protocol === 'https:' && x.hostname.includes('.') ? x.href : ''; } catch { return ''; } };
+// One thing found in a shop, checked before it is saved.
+function cleanFind(f) {
+  const name = clip(f?.name, 90); if (!name) return null; const price = Number(String(f.price ?? '').replace(/[^\d.]/g, ''));
+  return { name, shop: clip(f.shop, 40), price: price > 0 && price < 1e5 ? price : null, link: httpsUrl(f.link), why: clip(f.why, 160), colorName: clip(f.colorName, 40), color: /^#[\da-f]{6}$/i.test(f.color) ? f.color : '' };
+}
+const STALE = { replace: /\btoo (tight|small|big|large|short|long|loose)|doesn.t fit|wear open|replac|stained|worn out/i }, ARRIVE = /^(on order|due\b|arriv|sold out|watching|on hold|try |then )/i;
 const arrived = (notes, from = 'order') => String(notes || '').replace(/\b(try on|due|arrives?|arriving) (\w+), (\w+ \d)/gi, '$1 $2 $3').split(/,\s*/).filter(p => !(STALE[from] ? STALE[from].test(p) : ['order', 'wish'].includes(from) && ARRIVE.test(p))).join(', ');
 const money = n => '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const FAMS = { black: ['Black', '#1f1f24'], gray: ['Gray', '#8d9199'], white: ['White, cream', '#f0e6cf'], brown: ['Brown, tan', '#a9794a'], blue: ['Blue', '#3a68b5'], green: ['Green', '#3f6b41'], red: ['Red, rust', '#b23a30'], purple: ['Purple', '#6a4470'], yellow: ['Yellow, orange', '#e0a02e'] };
@@ -59,10 +70,10 @@ const FWORDS = { black: /\bblack\b/, gray: /\b(gr[ae]y|charcoal|silver|slate(?! 
 const famsOf = i => { const t = String(i.colorName || '').toLowerCase(), w = Object.keys(FWORDS).filter(k => FWORDS[k].test(t)); return w.length ? w : [family(i.color), ...(i.color2 && i.pattern !== 'solid' ? [family(i.color2)] : [])]; };
 const SYN = [[/50\d|jean|denim/i, 'jeans denim'], [/janoski|slip-on|sneaker/i, 'sneakers trainers'], [/cap\b|beanie|fedora/i, 'hat'], [/beanie/i, 'knit cap'], [/lace-up/i, 'dress shoes'], [/crew tee|pocket tee|flecked tee/i, 't-shirt']];
 const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pants', knit: 'jumper', tee: 't-shirt', shoes: 'footwear' };
-const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
+const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], i.state === 'replace' && whyOf(i), WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
   const t = String(notes || '').toLowerCase();
-  return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'nofit' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
+  return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'replace' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
 }
 function guessPattern(s) {
   const t = String(s || '').toLowerCase();
@@ -74,7 +85,7 @@ function cleanItem(r) {
   return {
     name, cat: CATS[c] && c !== 'top' ? c : (guessCat(c) !== 'top' && guessCat(c)) || guessCat(name) || 'top', colorName: clip(r.colorName, 40), color: colorHex(r.color, (r.colorName || name).split('/')[0]), color2: r.color2 || /\//.test(r.colorName || '') ? colorHex(r.color2, (r.colorName || '').split('/')[1]) : '', pattern: PATTERN[r.pattern] ? r.pattern : guessPattern(name + ' ' + (r.colorName || '')),
     warmth: level(r.warmth, [/light|cool|summer/, /medium|mid/, /warm|heavy|winter/], 2), dressiness: level(r.dressiness, [/casual/, /smart|business/, /dressy|formal/], 1),
-    state: STATE[r.state] ? r.state : r.own === false ? 'wish' : guessState(r.notes), ...splitPrice(r.price, r.notes)
+    state: r.state === 'nofit' ? 'replace' : STATE[r.state] ? r.state : r.own === false ? 'wish' : guessState(r.notes), ...splitPrice(r.price, r.notes)
   };
 }
 // Reads "name | category | color | warmth | dressiness | owned/considering | notes" lines. Returns null when the text isn't in that shape.
