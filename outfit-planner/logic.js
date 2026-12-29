@@ -29,12 +29,12 @@ function colorHex(hex, name) {
 }
 function guessCat(s) {
   const t = String(s || '').toLowerCase(), m = (r, c) => r.test(t) && c;
-  return m(/\bswim|bikini|\btrunks|\bgym\b|\byoga|\brunning (shorts|tights|top)|activewear|^active|sportswear|track pants/, 'active') || m(/underwear|\bsocks?\b|boxer|\bbriefs|\bbra\b|pajama|sleepwear|lingerie/, 'basic')
-    || m(/\bshoes?\b|sneaker|\bboots?\b|sandal|loafer|\bheels?\b|\bflats\b|slipper|footwear|trainers|\bclogs?\b|slip-ons?\b|lace-ups?\b/, 'shoes')
-    || m(/t-shirt|\btees?\b|henley|\btank\b/, 'tee') || m(/sport coat|jacket|\bcoat|blazer|parka|\bvest\b|outerwear|overshirt/, 'layer')
-    || m(/sweater|sweatshirt|hoodie|cardigan|fleece|pullover|jumper|knitwear/, 'knit') || m(/\bjeans?\b|\bpants?\b|trouser|chino|\bshorts\b|skirt|legging|jogger|bottoms?\b|slacks/, 'bottom')
-    || m(/\bbags?\b|backpack|\btote|purse|clutch|duffel|luggage/, 'bag') || m(/\bdresses\b|\bdress\b(?! shirt)|jumpsuit|romper|\bsuits?\b|tuxedo|gown/, 'dress')
-    || m(/\bhats?\b|\bcaps?\b|beanie|\bbelts?\b|scarf|glasses|\bwatch|\bties?\b|jewel|necklace|bracelet|earring|\brings?\b|\bgloves?\b|accessor/, 'accessory') || m(/shirt|\btops?\b|blouse|flannel|polo|button-(down|up)/, 'top') || null;
+  return m(/\bswim|bikini|\btrunks|\bgym\b|\byoga|\brunning (shorts|tights|top)|activewear|^active|sportswear|track pants/, 'active') || m(/underwear|\bsocks?\b|boxer|\bbriefs|\bbra\b|pajama|pyjama|sleepwear|lingerie|\brobe\b|bathrobe|kimono/, 'basic')
+    || m(/\bshoes?\b|sneaker|\bboots?\b|sandal|loafer|\bheels?\b|\bflats\b|slipper|footwear|trainers|\bclogs?\b|flip.?flops?|\bslides\b|\bmules?\b|\bpumps\b|moccasin|slip-ons?\b|lace-ups?\b/, 'shoes')
+    || m(/t-shirt|\btees?\b|henley|\btank\b/, 'tee') || m(/sport coat|jacket|\bcoat|blazer|parka|raincoat|overcoat|topcoat|peacoat|windbreaker|anorak|\bpuffer|\bvest\b|outerwear|overshirt/, 'layer')
+    || m(/sweater|sweatshirt|hoodie|cardigan|fleece|pullover|jumper|knitwear/, 'knit') || m(/\bjeans?\b|\bpants?\b|trouser|chino|\bshorts\b|skirt|legging|jogger|bottoms?\b|slacks|overalls|dungarees/, 'bottom')
+    || m(/\bbags?\b|backpack|\btote|purse|clutch|duffel|luggage|suitcase|briefcase|satchel|fanny pack|messenger/, 'bag') || m(/\bdresses\b|\bdress\b(?! shirt)|jumpsuit|romper|\bsuits?\b|tuxedo|gown/, 'dress')
+    || m(/\bhats?\b|\bcaps?\b|beanie|\bbelts?\b|scarf|glasses|\bwatch|\bties?\b|jewel|necklace|bracelet|earring|\brings?\b|\bgloves?\b|mitten|bandana|necktie|bow ?tie|fedora|wallet|umbrella|pendant|bangle|accessor/, 'accessory') || m(/shirt|\btops?\b|blouse|flannel|polo|button-(down|up)/, 'top') || null;
 }
 const level = (v, words, d) => { if (+v >= 1 && +v <= 3) return Math.round(+v); const t = String(v || '').toLowerCase(); const i = words.findIndex(r => r.test(t)); return i < 0 ? d : i + 1; };
 // Pulls "$399" out of the notes so prices can be shown and added up.
@@ -57,7 +57,7 @@ function family(hex) {
 // The color a piece is called wins over its exact shade, so a grayish olive still counts as green.
 const FWORDS = { black: /\bblack\b/, gray: /\b(gr[ae]y|charcoal|silver|slate(?! blue))\b/, white: /\b(white|cream|ivory|ecru|oatmeal)\b/, brown: /\b(brown|tan|khaki|beige|camel|taupe|chocolate)\b/, blue: /\b(blue|navy|denim|indigo|teal)\b/, green: /\b(green|olive|sage|khaki green)\b/, red: /\b(red|rust|burgundy|maroon|pink)\b/, purple: /\b(purple|plum|lavender|violet)\b/, yellow: /\b(yellow|gold|orange|mustard)\b/ };
 const famsOf = i => { const t = String(i.colorName || '').toLowerCase(), w = Object.keys(FWORDS).filter(k => FWORDS[k].test(t)); return w.length ? w : [family(i.color), ...(i.color2 && i.pattern !== 'solid' ? [family(i.color2)] : [])]; };
-const SYN = [[/50\d|jean|denim/i, 'jeans denim'], [/janoski|slip-on|sneaker/i, 'sneakers trainers'], [/cap\b/i, 'hat'], [/lace-up/i, 'dress shoes'], [/crew tee|pocket tee|flecked tee/i, 't-shirt']];
+const SYN = [[/50\d|jean|denim/i, 'jeans denim'], [/janoski|slip-on|sneaker/i, 'sneakers trainers'], [/cap\b|beanie|fedora/i, 'hat'], [/beanie/i, 'knit cap'], [/lace-up/i, 'dress shoes'], [/crew tee|pocket tee|flecked tee/i, 't-shirt']];
 const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pants', knit: 'jumper', tee: 't-shirt', shoes: 'footwear' };
 const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
