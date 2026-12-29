@@ -93,13 +93,22 @@ async function getWeather(place, from, to, signal) { // only place and dates lea
   return Object.keys(out).length ? out : null;
 }
 const wxText = w => w ? `high ${w.hi}°F, low ${w.lo}°F, ${w.rain}% chance of rain${w.sky ? ', ' + w.sky : ''}${w.typical ? ' (typical, not a forecast)' : ''}` : 'unknown';
-const wxFor = d => { const w = S.wx[d]; return w && (w.manual || w.place === home()) ? w : null; };
+// Pages can't read a phone's location, so a day's place is the trip that covers it, or the saved city.
+const tripOn = d => Object.values(S.trips).find(t => t.dest && d >= t.start && d <= t.end), placeFor = d => tripOn(d)?.dest || home();
+const wxFor = d => { const w = S.wx[d]; return w && (w.manual || w.place === placeFor(d)) ? w : null; };
 const wxStale = d => { const w = wxFor(d); return !w || (!w.manual && Date.now() - w.at > FRESH); };
-async function homeWeather(signal) {
-  const w = await getWeather(home(), today(), addDays(today(), 6), signal);
-  if (!w) throw { msg: 'No forecast found. Check the city name, or enter the temperatures yourself.' };
-  for (const d in w) if (!S.wx[d]?.manual) S.wx[d] = { ...w[d], at: Date.now() };
+async function dayWeather(signal, d = S.date) { // fetches every day this week spent in the same place as d
+  const place = placeFor(d), days = range(today(), addDays(today(), 6)).filter(x => placeFor(x) === place);
+  const w = await getWeather(place, days[0], days[days.length - 1], signal);
+  if (!w) throw { msg: `No forecast found for ${place}. Check the city name, or enter the temperatures yourself.` };
+  for (const x of days) if (w[x] && !S.wx[x]?.manual) S.wx[x] = { ...w[x], at: Date.now() };
   saveWx();
+}
+const wxTried = {}; // place -> when it was last fetched without being asked, so a failure is not retried over and over
+function autoWeather() {
+  const d = S.date, p = S.ready && S.view === 'today' && !document.hidden && placeFor(d);
+  if (!p || S.dlg || !sample || !limits.webSearch || S.jobs.wx || S.jobs['suggest-' + d] || span(today(), d) > 6 || !wxStale(d) || Date.now() - (wxTried[p] || 0) < 36e5) return;
+  wxTried[p] = Date.now(); work('wx', 'Checking the weather…', sig => dayWeather(sig, d).catch(e => { if (e?.code === 'not_granted') for (const x of [p, home()]) wxTried[x] = Infinity; }));
 }
 
 const RULES = `Rules for outfits:
@@ -115,7 +124,7 @@ const setIdeas = (d, list) => put('ideas', d, { list });
 async function suggest() {
   const began = Date.now(), d = S.date, list = wearable(), old = ideasFor(d), occ = S.occ, plan = clip(S.plan, 400);
   const ok = await work('suggest-' + d, 'Putting outfits together…', async (signal, step) => {
-    if (home() && wxStale(d) && d >= today() && span(today(), d) < 7) { step('Checking the weather…'); try { await homeWeather(signal); } catch (e) { if (e?.code === 'cancelled' || e?.code === 'not_granted') throw e; } }
+    if (placeFor(d) && wxStale(d) && d >= today() && span(today(), d) < 7) { step('Checking the weather…'); try { await dayWeather(signal, d); } catch (e) { if (e?.code === 'cancelled' || e?.code === 'not_granted') throw e; } }
     step('Putting outfits together… this can take up to a minute.');
     const c = catalog(list), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
     const recent = Object.entries(S.days).filter(([k]) => k !== d && Math.abs(span(k, d)) <= 10).map(([k, v]) => `${k}: ${names(v.items || [])}`).filter(l => !l.endsWith(': ')).join('\n');
@@ -284,7 +293,7 @@ function vToday() {
   const d = S.date, chosen = S.days[d], sug = ideasFor(d), w = wxFor(d), key = 'suggest-' + d, on = chosen?.items?.some(has), trip = Object.values(S.trips).find(t => d >= t.start && d <= t.end && t.days?.some(x => x.date === d && x.items?.some(has))), tripDay = trip?.days.find(x => x.date === d);
   const strip = `<div class="days" role="group" aria-label="Choose a day">${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
   const title = d === today() ? 'Today' : d === addDays(today(), 1) ? 'Tomorrow' : fmt(d, { weekday: 'long' });
-  const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}` : home() ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
+  const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}${tripOn(d) && !w.manual ? ` in ${esc(tripOn(d).dest)}` : ''}` : placeFor(d) ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
   const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${lay(chosen.items, 'swap-day')}<div class="row"><button class="btn on-sky" data-a="edit-day">Change</button>${d <= today() && washable(d).length ? '<button class="btn on-sky" data-a="wash-day">Wash shirts</button>' : ''}<button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
   const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button></section>` : '';
   const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}</article>`; }).join('')}</div>` : '';
@@ -360,6 +369,7 @@ function draw() {
   if (S.noDb) h = `<section class="band"><div class="in"><h1>Sign in to open your closet</h1><p>Your clothes are saved privately with this page. Open it from your Claude account to see them.</p></div></section>`;
   else if (!S.ready) h = `<section class="band"><p>${S.late ? 'Your closet can’t be reached yet. Check your connection. This page keeps trying.' : 'Opening your closet…'}</p></section>`;
   else if (S.view === 'trips') h = vTrips(); else if (S.view === 'trip') h = vTrip(); else if (!all().length) h = emptyCloset(); else h = S.view === 'closet' ? vCloset() : vToday();
+  autoWeather();
   if (h === lastHtml) return; lastHtml = h;
   const f = document.activeElement, inMain = main.contains(f), fid = inMain ? f.id : '', fa = inMain && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null, sel = fid && 'selectionStart' in f ? [f.selectionStart, f.selectionEnd] : null;
   const X = ['#stRow', '#catRow', '.sugs'].map(q => [q, main.querySelector(q)?.scrollLeft]);
@@ -410,7 +420,13 @@ const DLG = {
     <div class="dfoot"><button class="btn go">${id ? 'Save changes' : 'Add to closet'}</button>${id ? '<button type="button" class="btn danger" data-a="item-del">Remove from closet</button>' : ''}</div></form>`;
   },
   paste: () => headD('Paste a list') + `<form data-f="paste"><p>To bring in what Duet knows, send it this message, then paste its answer below. Any other list works too.</p><div class="note small" id="duetMsg" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(DUET)}</div><div><button type="button" class="btn" data-a="copy-duet">Copy message for Duet</button></div><label for="pText">Your list<textarea id="pText" rows="8" required placeholder="Navy linen shirt | top | navy | light | smart | owned"></textarea></label><div class="dfoot">${busyHtml('paste')}${errHtml('paste')}<button class="btn go" ${S.jobs.paste ? 'disabled' : ''}>Add these clothes</button></div></form>`,
-  wx: () => { const w = wxFor(S.dlg.arg.date) || {}; return headD('Weather') + `<form data-f="wx"><label for="wHome">Your city<input id="wHome" value="${esc(home() || '')}" placeholder="Oakland, CA" autocomplete="off" maxlength="80"></label>${home() && sample && limits.webSearch ? `<div><button type="button" class="btn" data-a="wx-get">${wxFor(S.dlg.arg.date) ? 'Refresh the forecast' : 'Get the forecast'}</button></div>` : ''}${/^https:\/\//.test(w.source || '') ? `<p class="small">Forecast from <a href="${esc(w.source)}" target="_blank" rel="noopener">${esc(w.source.split('/')[2])}</a></p>` : ''}<p>Or enter ${fmt(S.dlg.arg.date, { weekday: 'long' })} yourself:</p><div class="g2"><label for="wHi">High °F<input id="wHi" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.hi : ''}"></label><label for="wLo">Low °F<input id="wLo" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.lo : ''}"></label><label for="wRain">Rain<select id="wRain">${opt({ 0: 'No', 40: 'Maybe', 80: 'Likely' }, w.manual ? w.rain : 0)}</select></label></div><div class="dfoot"><button class="btn go">Save weather</button></div></form>`; },
+  wx: () => {
+    const d = S.dlg.arg.date, w = wxFor(d) || {}, t = tripOn(d), can = sample && limits.webSearch, past = (S.prefs.main?.places || []).filter(p => p !== home());
+    return headD('Weather') + `<form data-f="wx"><label for="wHome">Your city<input id="wHome" value="${esc(home())}" placeholder="City, state" autocomplete="address-level2" maxlength="80"></label>${past.length ? `<div class="chips" role="group" aria-label="Cities you’ve used">${past.map(p => `<button type="button" class="chip" data-a="wx-place" data-id="${esc(p)}">${esc(p)}</button>`).join('')}</div>` : ''}
+    <p class="dim">${can ? 'Set this once. The forecast fills in by itself after that, and days on a trip use the trip’s destination.' : 'Forecasts aren’t available in this view.'}${t ? ` ${fmt(d, { weekday: 'long' })} is part of your ${esc(t.dest)} trip.` : ''}</p>
+    ${placeFor(d) && can ? `<div><button type="button" class="btn" data-a="wx-get">${wxFor(d) ? 'Refresh the forecast' : 'Get the forecast'}</button></div>` : ''}${/^https:\/\//.test(w.source || '') ? `<p class="small">Forecast from <a href="${esc(w.source)}" target="_blank" rel="noopener">${esc(w.source.split('/')[2])}</a></p>` : ''}
+    <details ${w.manual || !can ? 'open' : ''}><summary>Enter ${fmt(d, { weekday: 'long' })}’s weather yourself</summary><div class="g2"><label for="wHi">High °F<input id="wHi" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.hi : ''}"></label><label for="wLo">Low °F<input id="wLo" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.lo : ''}"></label><label for="wRain">Rain<select id="wRain">${opt({ 0: 'No', 40: 'Maybe', 80: 'Likely' }, w.manual ? w.rain : 0)}</select></label></div></details><div class="dfoot"><button class="btn go">Save</button></div></form>`;
+  },
   style: () => headD('Style notes') + `<form data-f="style"><label for="sText">Claude reads this for every outfit and trip<textarea id="sText" rows="8" maxlength="3000" placeholder="I like relaxed fits and navy. No skinny jeans. Shoes size 10.">${esc(style())}</textarea></label><div class="dfoot"><button class="btn go">Save notes</button></div></form>`,
   trip({ id }) {
     const t = S.trips[id] || { bag: 'carry', start: addDays(today(), 14), end: addDays(today(), 18) };
@@ -483,7 +499,7 @@ const A = {
   'edit-tripday': (id, b) => { if (!canSave() || locked()) return; const d = S.trips[S.tripId].days[b.dataset.n]; openPick({ trip: S.tripId, date: d.date }, d.items, id); },
   'pick-cat': c => { S.dlg.arg.cat = c; drawDlg(); }, 'pick-done': () => savePick(S.dlg.arg.sel), 'pick-remove': () => savePick(S.dlg.arg.sel.filter(i => i !== S.dlg.arg.swap)),
   pick: id => { const a = S.dlg.arg; if (a.swap) return savePick(a.sel.map(i => i === a.swap ? id : i)); a.sel = a.sel.includes(id) ? a.sel.filter(i => i !== id) : [...a.sel, id]; drawDlg(); },
-  'wx-edit': () => canSave() && openDlg('wx', { date: S.date }), 'wx-get': () => { if (!$('wHome').value.trim()) return $('wHome').focus(); $('wHi').value = $('wLo').value = ''; F.wx(null, true); }, style: () => canSave() && openDlg('style'),
+  'wx-edit': () => canSave() && openDlg('wx', { date: S.date }), 'wx-place': id => { $('wHome').value = id; $('wHi').value = $('wLo').value = ''; F.wx(); }, 'wx-get': () => { if (!$('wHome').value.trim() && !tripOn(S.dlg.arg.date)) return $('wHome').focus(); $('wHi').value = $('wLo').value = ''; F.wx(null, true); }, style: () => canSave() && openDlg('style'),
   add: () => canSave() && openDlg('add'), photos: () => canSave() && $('photoInput').click(), camera: () => canSave() && $('cameraInput').click(), paste: () => canSave() && openDlg('paste'), 'new-item': () => canSave() && openDlg('item'), item: id => openDlg('item', { id }),
   st: id => { S.st = id; toGrid(); }, cat: id => { S.cat = id; toGrid(); }, fold: () => { S.open = !S.open; render(); }, filters: () => openDlg('filters'),
   'f-tog': id => { const [k, v] = id.split(':'), x = k === 'color' ? v : +v, l = S.f[k]; S.f = { ...S.f, [k]: l.includes(x) ? l.filter(y => y !== x) : [...l, x] }; drawDlg(); render(); },
@@ -553,9 +569,9 @@ const F = {
   paste() { const t = $('pText').value; if (t.trim()) addList(t); },
   wx(_, force) {
     const h = $('wHome').value.trim(), hi = $('wHi').value, lo = $('wLo').value, date = S.dlg.arg.date, moved = h !== home();
-    if (moved) { for (const d in S.wx) if (!S.wx[d].manual) delete S.wx[d]; savePrefs({ home: h }); }
+    if (moved) { for (const d in S.wx) if (!S.wx[d].manual) delete S.wx[d]; savePrefs({ home: h, places: [...new Set([h, home(), ...(S.prefs.main?.places || [])])].filter(Boolean).slice(0, 5) }); }
     if (hi !== '' || lo !== '') { const x = +(hi === '' ? +lo + 12 : hi), y = +(lo === '' ? +hi - 12 : lo); S.wx[date] = { hi: Math.max(x, y), lo: Math.min(x, y), rain: +$('wRain').value, sky: '', manual: true, at: Date.now() }; } else if (S.wx[date]?.manual) delete S.wx[date];
-    saveWx(); closeDlg(); if (h && (moved || force) && sample && limits.webSearch) work('wx', 'Checking the weather…', homeWeather);
+    saveWx(); closeDlg(); if ((h || tripOn(date)) && (moved || force) && sample && limits.webSearch) { S.jobs.wx?.ctl.abort(); after(() => work('wx', 'Checking the weather…', sig => dayWeather(sig, date))); }
   },
   style() { savePrefs({ style: $('sText').value.trim() }); closeDlg(); toast('Style notes saved.'); },
   trip() {
@@ -582,7 +598,7 @@ function route() {
   if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; scrollTo(0, 0); } render(); snap();
 }
 addEventListener('hashchange', route);
-const tick = () => { if (S.ready && today() !== S.day) render(); };
+const tick = () => { if (S.ready && today() !== S.day) render(); else autoWeather(); };
 document.addEventListener('visibilitychange', () => document.hidden || tick()); setInterval(tick, 30000);
 
 /* keep unsaved typing across a page update */
