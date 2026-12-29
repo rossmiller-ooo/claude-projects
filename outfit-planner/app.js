@@ -141,6 +141,10 @@ Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"wh
   if (ok && S.view === 'today' && S.date === d && !S.dlg && touched <= began && !typing(document.activeElement)) after(() => { const s = main.querySelector('.sugs'); if (s) { s.scrollLeft = 0; s.focus({ preventScroll: true }); s.scrollIntoView({ block: 'start' }); } });
 }
 const BAG = { personal: 'one small personal-item bag', carry: 'one carry-on', checked: 'one checked suitcase', car: 'a car, so space is not tight' };
+function restorePlan(id) { // swaps the two plans, so nothing is lost either way; things added by hand stay
+  const t = S.trips[id], p = t?.prev; if (!p) return; const cur = { days: t.days, travel: t.travel || [], extras: t.extras || [], gaps: t.gaps || [] };
+  patch('trips', id, { ...p, extras: [...p.extras, ...cur.extras.filter(e => e.mine && !p.extras.some(u => u.id === e.id))], prev: cur });
+}
 async function planTrip(id) {
   const t = S.trips[id], c = catalog(tripReady(t)), dates = range(t.start, t.end); let undo = null;
   const ok = await work('trip-' + id, 'Checking the weather there…', async (signal, step) => {
@@ -170,9 +174,9 @@ Reply with only JSON: {"travel":["c1"],"days":[{"date":"YYYY-MM-DD","plan":"thre
     const cur = S.trips[id]; if (!cur) return; if (cur.start !== t.start || cur.end !== t.end) throw { msg: 'The dates changed while this was being planned. Plan it again.' };
     if (cur.planned) undo = { days: cur.days, travel: cur.travel || [], extras: cur.extras || [], gaps: cur.gaps || [] };
     if (!extras.length && !Object.keys(byDate).length) throw { msg: 'No plan came back. Try again.' };
-    patch('trips', id, { days: dates.map(d => ({ date: d, plan: clip(byDate[d]?.plan, 80), note: clip(byDate[d]?.note, 200), items: c.ids(byDate[d]?.items), wx: wx?.[d] || null })), travel: c.ids(r.travel), extras: [...extras, ...mine], gaps: (r.gaps || []).map(g => clip(g, 80)).filter(Boolean).slice(0, 4), planned: Date.now() });
+    patch('trips', id, { days: dates.map(d => ({ date: d, plan: clip(byDate[d]?.plan, 80), note: clip(byDate[d]?.note, 200), items: c.ids(byDate[d]?.items), wx: wx?.[d] || null })), travel: c.ids(r.travel), extras: [...extras, ...mine], gaps: (r.gaps || []).map(g => clip(g, 80)).filter(Boolean).slice(0, 4), planned: Date.now(), prev: undo });
   });
-  if (ok) { if (undo) toast('New plan made.', () => { const x = S.trips[id]?.extras || []; patch('trips', id, { ...undo, extras: [...undo.extras, ...x.filter(e => e.mine && !undo.extras.some(u => u.id === e.id))] }); }); else if (S.view !== 'trip') toast(`Your ${t.dest} plan is ready.`); }
+  if (ok) { if (undo) toast('New plan made. Your last one is kept.', () => restorePlan(id)); else if (S.view !== 'trip') toast(`Your ${t.dest} plan is ready.`); }
 }
 
 /* ---------- adding clothes ---------- */
@@ -283,7 +287,7 @@ const fits = (i, skip) => {
   const f = S.f, q = norm(S.q);
   return (skip === 'st' || (S.st === 'all' ? i.state !== 'wish' || !!q : S.st === stateOf(i))) && (skip === 'cat' || S.cat === 'all' || i.cat === S.cat)
     && (!f.warm.length || f.warm.includes(+i.warmth)) && (!f.dress.length || f.dress.includes(+i.dressiness)) && (!f.color.length || f.color.includes(family(i.color)) || (i.color2 && f.color.includes(family(i.color2))))
-    && (!q || q.split(' ').every(w => searchText(i).includes(w)));
+    && (!q || q.split(' ').every(w => (' ' + searchText(i)).includes(' ' + w)));
 };
 const clearFilters = () => Object.assign(S, { st: 'all', cat: 'all', q: '', f: { warm: [], dress: [], color: [] } });
 const reveal = i => { if (!fits(i)) { clearFilters(); if (i.state === 'wish') S.st = 'wish'; } };
@@ -329,7 +333,7 @@ function vTrip() {
   const lock = !!S.jobs[key], line = (k, text, im, act) => `<li><label class="check" for="k-${k}"><input type="checkbox" id="k-${k}" data-c="pack" data-id="${k}" ${t.packed?.[k] ? 'checked' : ''}>${im || ''}<span class="${t.packed?.[k] ? 'done' : ''}">${text}</span></label>${S.editList && !lock ? act : ''}</li>`;
   const cl = (title, l) => l.length ? `<section><h3>${title}</h3><ul class="list">${pieces(l).map(i => line(i.id, esc(label(i)) + (off(i) ? ` <span class="dim">(${STAG[i.state].toLowerCase()})</span>` : ''), thumb(i), `<button class="x" data-a="unpack" data-id="${i.id}" aria-label="Take ${esc(label(i))} out of this trip">×</button>`)).join('')}</ul></section>` : '';
   const ex = GROUPS.map(g => { const l = (t.extras || []).filter(e => e.group === g); return l.length ? `<section><h3>${g}</h3><ul class="list">${l.map(e => line(e.id, esc(e.name) + (e.qty > 1 ? ` × ${e.qty}` : ''), '', `<button class="x" data-a="unextra" data-id="${e.id}" aria-label="Remove ${esc(e.name)}">×</button>`)).join('')}</ul></section>` : ''; }).join('');
-  const head = `<section class="lay wide"><div class="in"><div><a class="back" href="#trips">All trips</a><h1>${esc(t.dest)}</h1></div><p>${tripDates(t)}${t.plans ? '. ' + esc(t.plans) : ''}</p>${busy || `<div class="row">${sample ? `<button class="btn ${t.planned ? 'on-sky' : 'go'}" data-a="plan-trip">${t.planned ? 'Plan again' : 'Plan outfits and packing'}</button>` : ''}<button class="btn on-sky" data-a="edit-trip">Edit trip</button></div>`}${errHtml(key)}</div></section>`;
+  const head = `<section class="lay wide"><div class="in"><div><a class="back" href="#trips">All trips</a><h1>${esc(t.dest)}</h1></div><p>${tripDates(t)}${t.plans ? '. ' + esc(t.plans) : ''}</p>${busy || `<div class="row">${sample ? `<button class="btn ${t.planned ? 'on-sky' : 'go'}" data-a="plan-trip">${t.planned ? 'Plan again' : 'Plan outfits and packing'}</button>` : ''}<button class="btn on-sky" data-a="edit-trip">Edit trip</button>${t.prev ? '<button class="btn on-sky" data-a="swap-plan">Use the other plan</button>' : ''}</div>`}${errHtml(key)}</div></section>`;
   const packUi = `<div class="grp" data-pane="pack"><h2 class="wideonly">Packing list${p.all ? ` <span class="dim">${p.done} of ${p.all}</span>` : ''}</h2>${(t.gaps || []).length ? `<div class="note"><b>Not in your closet</b><br>${t.gaps.map(esc).join(', ')}</div>` : ''}${p.all ? '' : `<p>${lock ? 'Your packing list will appear here.' : 'Clothes appear here as you choose outfits. Add anything else below.'}</p>`}${cl('Wear on the way', ids.filter(i => trav.has(i)))}${cl('Clothes', ids.filter(i => !trav.has(i)))}${ex}${addExtra()}${p.all ? `<div class="row"><button class="link" data-a="edit-list">${S.editList ? 'Done removing' : 'Remove things'}</button><button class="link" data-a="copy-list">Copy list</button>${p.done ? '<button class="link" data-a="untick">Untick everything</button>' : ''}</div>` : ''}</div>`;
   const wear = `<div data-pane="wear"><h2 class="wideonly">Outfits</h2>${(t.days || []).map((d, n) => { const l = pieces(d.items); return `<div class="dayrow"><div class="row between"><div><h3>${fmt(d.date, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>${d.plan ? `<p>${esc(d.plan)}</p>` : ''}${d.wx ? `<p class="small dim">${d.wx.hi}° / ${d.wx.lo}°${d.wx.rain ? `, ${d.wx.rain}% rain` : ''}${d.wx.typical ? ', typical' : ''}</p>` : ''}</div>${lock ? '' : `<button class="btn" data-a="edit-tripday" data-n="${n}">${l.length ? 'Change' : 'Choose outfit'}</button>`}</div>${l.length ? `<div class="strip">${l.map(i => `<button class="thumb" data-a="edit-tripday" data-n="${n}" data-id="${i.id}" ${lock ? 'disabled' : ''} aria-label="Swap ${esc(label(i))}">${img(i)}</button>`).join('')}</div><p class="small">${l.map(i => esc(label(i))).join('; ')}</p>` : ''}${d.note ? `<p class="small dim">${esc(d.note)}</p>` : ''}</div>`; }).join('')}</div>`;
   const seg = `<div class="seg" role="group" aria-label="Show"><button data-a="tab" data-id="pack" aria-pressed="${S.tab === 'pack'}">Pack${p.all ? ` <b>${p.done} of ${p.all}</b>` : ''}</button><button data-a="tab" data-id="wear" aria-pressed="${S.tab === 'wear'}">Outfits</button>${p.all ? `<div class="bar"><i style="width:${p.done / p.all * 100}%"></i></div>` : ''}</div>`;
@@ -396,7 +400,7 @@ const DLG = {
     <div class="row">${assets ? `<button type="button" class="btn" data-a="item-photo" ${S.dlg.busy ? 'disabled' : ''}>${S.dlg.busy ? 'Saving photo…' : ph ? 'Replace photo' : 'Add a photo'}</button>` : ''}${ph ? '<button type="button" class="link" data-a="item-nophoto">Remove photo</button>' : ''}</div>
     <div class="dfoot"><button class="btn go">${id ? 'Save changes' : 'Add to closet'}</button>${id ? '<button type="button" class="btn danger" data-a="item-del">Delete</button>' : ''}</div></form>`;
   },
-  paste: () => headD('Paste a list') + `<form data-f="paste"><p>To bring in what Duet knows, send it this message, then paste its answer below. Any other list works too.</p><div class="note small" id="duetMsg" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(DUET)}</div><div><button type="button" class="btn" data-a="copy-duet">Copy message for Duet</button></div><label for="pText">Your list<textarea id="pText" rows="8" required placeholder="Navy linen shirt | top | navy | light | smart | owned"></textarea></label>${busyHtml('paste')}${errHtml('paste')}<div class="dfoot"><button class="btn go" ${S.jobs.paste ? 'disabled' : ''}>Add these clothes</button></div></form>`,
+  paste: () => headD('Paste a list') + `<form data-f="paste"><p>To bring in what Duet knows, send it this message, then paste its answer below. Any other list works too.</p><div class="note small" id="duetMsg" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(DUET)}</div><div><button type="button" class="btn" data-a="copy-duet">Copy message for Duet</button></div><label for="pText">Your list<textarea id="pText" rows="8" required placeholder="Navy linen shirt | top | navy | light | smart | owned"></textarea></label><div class="dfoot">${busyHtml('paste')}${errHtml('paste')}<button class="btn go" ${S.jobs.paste ? 'disabled' : ''}>Add these clothes</button></div></form>`,
   wx: () => { const w = wxFor(S.dlg.arg.date) || {}; return headD('Weather') + `<form data-f="wx"><label for="wHome">Your city<input id="wHome" value="${esc(home() || '')}" placeholder="Oakland, CA" autocomplete="off" maxlength="80"></label>${home() && sample && limits.webSearch ? `<div><button type="button" class="btn" data-a="wx-get">${wxFor(S.dlg.arg.date) ? 'Refresh the forecast' : 'Get the forecast'}</button></div>` : ''}${/^https:\/\//.test(w.source || '') ? `<p class="small">Forecast from <a href="${esc(w.source)}" target="_blank" rel="noopener">${esc(w.source.split('/')[2])}</a></p>` : ''}<p>Or enter ${fmt(S.dlg.arg.date, { weekday: 'long' })} yourself:</p><div class="g2"><label for="wHi">High °F<input id="wHi" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.hi : ''}"></label><label for="wLo">Low °F<input id="wLo" type="number" inputmode="numeric" min="-40" max="130" value="${w.manual ? w.lo : ''}"></label><label for="wRain">Rain<select id="wRain">${opt({ 0: 'No', 40: 'Maybe', 80: 'Likely' }, w.manual ? w.rain : 0)}</select></label></div><div class="dfoot"><button class="btn go">Save weather</button></div></form>`; },
   style: () => headD('Style notes') + `<form data-f="style"><label for="sText">Claude reads this for every outfit and trip<textarea id="sText" rows="8" maxlength="3000" placeholder="I like relaxed fits and navy. No skinny jeans. Shoes size 10.">${esc(style())}</textarea></label><div class="dfoot"><button class="btn go">Save notes</button></div></form>`,
   trip({ id }) {
@@ -405,7 +409,7 @@ const DLG = {
   },
   pick(a) {
     const swap = a.swap && S.items[a.swap], q = norm(a.q || ''), cat = a.cat || 'all', st = wearStats(S.days, today()), okTrip = a.target.trip && S.trips[a.target.trip] ? new Set(tripReady(S.trips[a.target.trip]).map(i => i.id)) : null;
-    const l = sortItems(own().filter(i => (cat === 'all' || i.cat === cat) && ((okTrip ? okTrip.has(i.id) : !off(i)) || a.init.includes(i.id)) && !(swap && i.id !== a.swap && a.sel.includes(i.id)) && (!q || q.split(' ').every(w => searchText(i).includes(w))))).sort((x, y) => a.init.includes(y.id) - a.init.includes(x.id));
+    const l = sortItems(own().filter(i => (cat === 'all' || i.cat === cat) && ((okTrip ? okTrip.has(i.id) : !off(i)) || a.init.includes(i.id)) && !(swap && i.id !== a.swap && a.sel.includes(i.id)) && (!q || q.split(' ').every(w => (' ' + searchText(i)).includes(' ' + w))))).sort((x, y) => a.init.includes(y.id) - a.init.includes(x.id));
     const cats = ['all', ...Object.keys(CATS).filter(c => own().some(i => i.cat === c))];
     return headD(swap ? `Swap ${label(swap)}` : 'Choose pieces') + `<div class="box"><input id="pQ" type="search" value="${esc(a.q || '')}" placeholder="Search" aria-label="Search pieces" autocomplete="off"><div class="chips scroll" id="pFilters">${cats.map(c => `<button class="chip" type="button" data-a="pick-cat" data-id="${c}" aria-pressed="${c === cat}">${c === 'all' ? 'All' : CATSHORT[c]}</button>`).join('')}</div><div class="tiles" id="pGrid">${l.map(i => tile(i, 'pick', st, a.sel.includes(i.id))).join('') || '<p>Nothing here.</p>'}</div><div class="dfoot">${swap ? `<button class="btn danger" type="button" data-a="pick-remove">Leave it out</button>` : `<button class="btn go" type="button" data-a="pick-done">Save ${a.sel.length} piece${a.sel.length === 1 ? '' : 's'}</button>`}</div></div>`;
   }
@@ -413,7 +417,7 @@ const DLG = {
 function drawDlg(keep) {
   if (!S.dlg) return; const vals = fields(), y = dlg.scrollTop, px = $('pFilters')?.scrollLeft, f = document.activeElement, fid = dlg.contains(f) ? f.id : '', fa = dlg.contains(f) && f.dataset.a ? [f.dataset.a, f.dataset.id] : null; document.body.append(toastEl); const html = DLG[S.dlg.name](S.dlg.arg);
   if (keep === false || !graft(dlg, html)) dlg.innerHTML = html; if (keep !== false) { fill(vals); itemRows(); } if (!dlg.open) dlg.showModal(); dlg.scrollTop = y; if (px && $('pFilters')) $('pFilters').scrollLeft = px;
-  seatToast(); if (keep === false) return;
+  seatToast(); if (keep === false) { const c = dlg.querySelector('#pFilters [aria-pressed=true]'); if (c) c.parentNode.scrollLeft = c.offsetLeft - 60; return; }
   if (fid && $(fid)) { if ($(fid) !== document.activeElement) $(fid).focus({ preventScroll: true }); } else if (fa) [...dlg.querySelectorAll('[data-a]')].find(e => e.dataset.a === fa[0] && e.dataset.id === fa[1])?.focus({ preventScroll: true });
 }
 const fields = () => Object.fromEntries([...dlg.querySelectorAll('input[id],textarea[id],select[id]')].map(e => [e.id, e.type === 'checkbox' ? e.checked : e.value]));
@@ -441,9 +445,11 @@ function clearDay(d) { const old = S.days[d]; if (!old) return; del('days', d); 
 function openPick(target, sel, swap) { sel = (sel || []).filter(has); openDlg('pick', { target, sel, init: sel, swap, cat: swap ? S.items[swap]?.cat : 'all', q: '' }); }
 function savePick(sel) {
   const { target: t, init } = S.dlg.arg; sel = sel.filter(has); closeDlg();
+  toastEl.hidden = true; // an older Undo must not reach past this change
   if (t.idea) { const l = ideasFor(t.date); if (!l.some(o => sugKey(o) === t.idea)) return toast('Those ideas have been replaced by new ones.'); return setIdeas(t.date, l.map(o => sugKey(o) === t.idea ? { ...o, items: sel } : o).filter(o => o.items.length)); }
   if (t.trip) { const tr = S.trips[t.trip]; if (!tr || S.jobs['trip-' + t.trip]) return toast('The trip is being planned. Try again when it’s done.'); const gone = init.filter(i => !sel.includes(i)), days = tr.days.map(d => d.date === t.date ? { ...d, items: sel } : d), left = new Set(packIds({ ...tr, days }, has)); return tripSave(tr.id, { days }, Object.fromEntries(gone.filter(i => !left.has(i)).map(i => [i, false]))); }
-  setDay(t.date, sel, sel.join() === init.join() ? {} : { why: '' });
+  if (sel.join() === init.join()) return; const old = S.days[t.date]; setDay(t.date, sel, { why: '' }); if (!sel.length) return; scrollTo(0, 0);
+  toast(`Outfit saved for ${t.date === today() ? 'today' : fmt(t.date, { weekday: 'long' })}.`, () => old ? put('days', t.date, bare(old)) : del('days', t.date));
 }
 // "packed" is merged key by key in storage, so it is written that way here too.
 function tripSave(id, data, ticks = {}) { return S.trips[id] && change('trips', id, 'update', { ...data, packed: ticks }); }
@@ -485,6 +491,7 @@ const A = {
   'q-stop': () => { S.queue.stop = true; S.queue.ctl?.abort(); }, 'q-go': () => runQueue(), 'q-close': () => { S.queue = null; drawQueue(); },
   'copy-duet': () => copy(DUET, 'Copied. Paste it into Duet.'),
   'new-trip': () => canSave() && openDlg('trip'), 'edit-trip': () => canSave() && !locked() && openDlg('trip', { id: S.tripId }), 'plan-trip': () => canSave() && planTrip(S.tripId),
+  'swap-plan': () => { if (!canSave() || locked()) return; restorePlan(S.tripId); toast('Switched plans. Tap again to switch back.'); },
   'trip-del': () => { const id = S.dlg.arg.id, old = bare(S.trips[id]); closeDlg(); location.hash = 'trips'; del('trips', id); toast(`${old.dest} deleted.`, () => put('trips', id, old)); },
   unpack: id => { if (!canSave() || locked()) return; const t = S.trips[S.tripId], was = !!t.packed?.[id], trav = (t.travel || []).includes(id), on = new Set((t.days || []).filter(d => d.items?.includes(id)).map(d => d.date)), rm = l => (l || []).filter(i => i !== id); tripSave(t.id, { travel: rm(t.travel), days: (t.days || []).map(d => ({ ...d, items: rm(d.items) })) }, { [id]: false }); toast(`${label(S.items[id])} taken out of every day.`, () => { const c = S.trips[t.id]; if (c) tripSave(t.id, { travel: trav ? [...rm(c.travel), id] : c.travel || [], days: c.days.map(d => on.has(d.date) ? { ...d, items: [...rm(d.items), id] } : d) }, { [id]: was }); }); },
   unextra: id => { if (!canSave() || locked()) return; const t = S.trips[S.tripId], n = t.extras.findIndex(e => e.id === id), e = t.extras[n], was = !!t.packed?.[id]; tripSave(t.id, { extras: t.extras.filter(x => x.id !== id) }, { [id]: false }); toast(`${e.name} removed.`, () => { const c = (S.trips[t.id]?.extras || []).filter(x => x.id !== id); tripSave(t.id, { extras: [...c.slice(0, n), e, ...c.slice(n)] }, { [id]: was }); }); },
@@ -545,10 +552,10 @@ const F = {
     if (!start || !end || end < start) return er('The return date must be on or after the day you leave.'); if (span(start, end) > 20) return er('Trips can be up to 21 days. Split a longer one in two.'); if (!id && end < today()) return er('Those dates have already passed.');
     const d = { dest: $('tDest').value.trim(), start, end, plans: $('tPlans').value.trim(), bag: $('tBag').value, laundry: $('tWash').checked }; if (!d.dest) return er('Add a destination.');
     if (id) {
-      const t = S.trips[id], shift = span(t.start, start), moveAll = span(t.start, t.end) === span(start, end) || start > t.end || end < t.start, old = { dest: t.dest, start: t.start, end: t.end, plans: t.plans, bag: t.bag, laundry: t.laundry, days: t.days || [] };
+      const t = S.trips[id], shift = span(t.start, start), moveAll = span(t.start, t.end) === span(start, end) || start > t.end || end < t.start, old = { dest: t.dest, start: t.start, end: t.end, plans: t.plans, bag: t.bag, laundry: t.laundry, days: t.days || [], prev: t.prev || null };
       const by = Object.fromEntries((t.days || []).map(x => moveAll && shift ? [addDays(x.date, shift), { ...x, wx: null }] : [x.date, x])), dates = range(start, end), lost = (t.days || []).length && Object.keys(by).some(k => !dates.includes(k) && by[k].items?.length);
       if (d.dest !== t.dest) for (const k in by) by[k] = { ...by[k], wx: null };
-      patch('trips', id, { ...d, days: dates.map(x => ({ ...(by[x] || { plan: '', note: '', items: [], wx: null }), date: x })) }); closeDlg();
+      patch('trips', id, { ...d, ...(shift || d.end !== t.end ? { prev: null } : {}), days: dates.map(x => ({ ...(by[x] || { plan: '', note: '', items: [], wx: null }), date: x })) }); closeDlg();
       return toast(lost ? 'Trip saved. Outfits outside the new dates were removed.' : t.planned ? 'Trip saved. Your outfits are kept. Plan again for new ones.' : 'Trip saved.', () => patch('trips', id, old));
     }
     const n = uid(); put('trips', n, { ...d, days: range(start, end).map(x => ({ date: x, plan: '', note: '', items: [], wx: null })), extras: [], travel: [], packed: {}, gaps: [], at: Date.now() }); closeDlg(); S.tab = 'pack'; location.hash = 'trip-' + n;

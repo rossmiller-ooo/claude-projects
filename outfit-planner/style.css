@@ -106,3 +106,4 @@ dialog form,dialog .box{padding:0 18px calc(20px + env(safe-area-inset-bottom,0p
 @keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.bar i{transition:none}.busy::before{animation:none}}
 
 .lay.wide{display:block}.lay.wide>.in{width:100%}
+.row>.btn{flex-shrink:0}.btn,#toast button{overflow-wrap:normal}#toast button{flex:none;white-space:nowrap}[data-f=extra] .btn{flex:none;white-space:nowrap}.dfoot .busy,.dfoot .note{flex:1 1 100%}
