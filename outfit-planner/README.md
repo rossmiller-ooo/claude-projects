@@ -9,7 +9,7 @@ It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with
 - `index.html`: the page frame
 - `style.css`: layout and colors, light and dark
 - `logic.js`: rules with no page or storage code (reading lists, guessing types and status, packing lists, dates)
-- `garments.js`: the drawings shown for clothes that have no photo
+- `garments.js`: the drawings of clothes, and the list of details (plaids, pockets, trims) Claude can use to draw a new piece from a picture
 - `app.js`: storage, Claude requests, screens and actions
 
 ## Data

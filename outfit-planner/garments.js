@@ -1,4 +1,5 @@
-// Flat drawings of garments, used for any piece that has no photo yet.
+// Flat drawings of garments, used for any piece that has no photo.
+// A piece may carry `art` to match the real thing: {shape, plaid, quilt, c3, c4, stitch, parts: [...]}. Without it the drawing follows the name, type and pattern.
 const LONG = 'M36 11 21 18Q15 22 14 30L6 72l13 4 10-32v46h42V44l10 32 13-4-8-42q-1-8-7-12l-15-7-14 6Z';
 const SHAPES = {
   tee: 'M36 13 15 25l7 20 9-4v48h38V41l9 4 7-20-21-12q-14 9-28 0Z',
@@ -29,7 +30,39 @@ const DETAIL = {
   shoe: 'M9 68h83M36 46l7-6M43 51l7-6M50 56l7-6M10 60q12 0 18 6', slipon: 'M8 66h84M38 39q-4 12-2 27M44 43l-2 8', boot: 'M28 76h61M38 14q-4 20 4 36M44 50h12', bag: 'M19 46h62', cap: 'M20 60q18-7 57-8M50 26q-9 12-8 30M50 26v-3',
   scarf: 'M34 32q14 8 32 0', belt: 'M42 60h16v18H42ZM50 60v11', glasses: '', watch: 'M50 40v11l7 4', swim: '', sock: 'M30 52h26M66 66q-6 8-2 20'
 };
+// Shapes without their usual pockets, for pieces whose parts are listed one by one.
+const BARE = { shirt: `${COLLAR}M50 17v73${SLEEVE}`, shortshirt: `${COLLAR}M50 17v73M30 42v-8M70 42v-8`, overshirt: `${COLLAR}M50 17v73${SLEEVE}`, hoodie: 'M37 20q13 16 26 0M37 20q3-9 13-9t13 9M28 86h44', hoodjacket: 'M38 21q12 14 24 0M38 21q3-10 12-10t12 10M50 30v58', trousers: 'M29 15h42M50 15v21', shorts: 'M50 27v19M47 27l-3 9M53 27l3 9' };
+const L = d => ({ line: d }), pocket = (x, y = 38, w = 13, h = 15) => `M${x} ${y}h${w}v${h - 3}l-${w / 2} 3-${w / 2}-3Z`, flap = x => `${pocket(x, 37)}M${x} 37v5l6.5 3 6.5-3v-5`;
+const dots = (x, ys, r = 1.2) => ys.map(y => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0-${2 * r} 0`).join(''), YS = [29, 40, 51, 62, 73, 84];
+const YOKE = 'M27 25l8 7 5-4 8 4M73 25l-8 7-5-4-8 4';
+const PARTS = { // line: drawn in the outline color; c3/c4: drawn in that extra color; fill: filled with it
+  pocketL: L(pocket(31)), pocketR: L(pocket(56)), flapL: L(flap(31)), flapR: L(flap(56)), flapSquareR: L('M55 36h15v15H55ZM55 41h15'),
+  buttons: { fill4: dots(50, YS) }, snaps: { fill4: dots(50, YS, 1.6) }, tips: { fill4: dots(41, [24], 1) + dots(59, [24], 1) }, pocketButtons: { fill4: dots(37.5, [41]) + dots(62.5, [41]) },
+  yoke: L(YOKE), piping: { c3: `${YOKE}M36 11l8 14 6-8 6 8 8-14M47.5 20v70M52.5 20v70M31 46q6 4 12 0M57 46q6 4 12 0` }, rider: { fill3: 'M29 43l2-5 4-1.500 1-3 2 0 .5 3 2.500-2 2 1.500-1.500 2 1 5-1.500 0-1.500-3.500-3.500.5-2 4-1.500 0 1-4.500-1.500 1Z', c3: 'M38 33q3-7 6-4 1 4-3 3' },
+  emblem: { c3: 'M62 36v5M59.5 38.5h5M60.3 36.8l3.4 3.4M63.7 36.8l-3.4 3.4' }, raglan: L('M37 14 28 45M63 14 72 45'), notch: L('M44 20l6 8 6-8'), sweatPocket: L(pocket(57, 38, 12, 14)),
+  cords: L('M45 26q-1 8 0 15M55 26q1 7 0 13'), logo: { fill4: 'M62 82a2.6 1.6 0 1 0 5.200 0a2.600 1.600 0 1 0-5.200 0' }, roll: L('M6 67l14 4M94 67l-14 4M28 83q22 4 44 0'),
+  lining: { fill: 'M39 13 50 28 61 13Q50 18 39 13ZM48 27h4v60h-4ZM29 87q21 9 42 0v5H29Z', c4: 'M43 15v5M50 17v10M57 15v5M42 19h16M48 36h4M48 47h4M48 58h4M48 69h4M48 80h4M35 88v4M43 88v5M57 88v5M65 88v4' },
+  sides: { fill: 'M0 0H37L33 40V100H0ZM100 0H63L67 40V100H100Z' }, studs: L('M29 11h42M49 10.500h2'), slant: L('M33 15q-1 9-7 12M67 15q1 9 7 12'), fivePocket: L('M33 15q0 9-6 11M67 15q0 9 6 11M31 15v-7M69 15v-7M31 20h5v5M50 15v22'),
+  tie: { line: 'M27 24h46M31 20v7M36 20v7M41 20v7M46 20v7M54 20v7M59 20v7M64 20v7M69 20v7M49 27q-4 6-3 11M51 27q4 5 3 12' }, slit: L('M27 32l7 14M73 32l-7 14M27 27h46'), henleyButtons: { line: 'M46.500 22v18h7V22', fill4: dots(50, [23, 28, 33, 38]) },
+  brass: { c3: 'M42 60h16v18H42ZM50 60v11' }, tab: { c3: 'M72 40v3' }
+};
+function plaid(kind, c2, c3, c4) {
+  const one = (d, c, w, o) => `<path d="${d}" stroke="${c}" stroke-width="${w}" opacity="${o}"/>`, v = (xs, c, w, o) => one(xs.map(x => `M${x} 0v100`).join(''), c, w, o) + one(xs.map(x => `M0 ${x}h100`).join(''), c, w, o);
+  if (kind === 'buffalo') return (c3 ? v([3.5, 31.5, 59.5, 87.5], c3, 7, .7) : '') + v([10.5, 24.5, 38.5, 52.5, 66.5, 80.5, 94.5], c2, 7, .5);
+  if (kind === 'shadow') return v([8, 26, 44, 62, 80, 98], c2, 7, .48) + v([17, 35, 53, 71, 89], c2, .8, .8) + v([5, 11, 23, 29, 41, 47, 59, 65, 77, 83], c2, .7, .5);
+  if (kind === 'tartan') return v([12, 37, 62, 87], c2, 6.500, .8) + v([8, 16, 33, 41, 58, 66, 83, 91], c4, 1.200, .75) + v([24, 50, 75, 99], c3, 1.500, .85) + v([27, 47, 78], c4, 1, .5);
+  if (kind === 'madras') return v([15, 37, 59, 81], c3, 5, .6) + v([4, 26, 48, 70, 92], c2, 5, .55) + v([9, 20, 31, 42, 53, 64, 75, 86], c4, .9, .7);
+  return '';
+}
+// What Claude may ask for when it draws a piece from a photo.
+const ARTSPEC = `"art" makes the app's drawing match the photo: {"plaid":"buffalo|shadow|tartan|madras" for plaids (even checks; soft ombre plaid; crossing bands with thin accent lines; multicolor summer plaid), "quilt":"box" for square or sideways quilting, "knit":"rib" for ribbed knits, "stripe":"pin" for thin stripes, "fleck":"fine" for marled or speckled cloth, "c3":"third color as hex", "c4":"button, snap or thin-line color as hex", "stitch":"jeans stitching as hex", "parts":[]}. "parts" lists only what you can see, from: pocketL, pocketR, flapL, flapR (chest pockets as seen in the photo, flap = with a flap), buttons, snaps, tips (button-down collar), yoke (western), piping (in c3), emblem (small chest logo in c3), raglan, notch (V stitch under a sweatshirt collar), sweatPocket, cords (hood drawstrings), roll (rolled hem), lining (contrast lining in c3), sides (sleeves and sides in c3), henleyButtons, fivePocket (pants with jeans pockets), slant (chino pockets), tie (drawstring waist), slit (shorts pockets), brass (belt buckle in c3). Leave out what doesn't apply. Correct colors for warm indoor light.`;
+function cleanArt(a) {
+  if (!a || typeof a !== 'object') return null; const o = {}, pick = (k, l) => { if (l.includes(a[k])) o[k] = a[k]; };
+  pick('plaid', ['buffalo', 'shadow', 'tartan', 'madras']); pick('quilt', ['box']); pick('knit', ['rib']); pick('stripe', ['pin']); pick('fleck', ['fine']); for (const k of ['c3', 'c4', 'stitch']) if (isHex(a[k])) o[k] = a[k];
+  const p = Array.isArray(a.parts) ? [...new Set(a.parts)].filter(k => typeof k === 'string' && Object.hasOwn(PARTS, k)).slice(0, 8) : []; if (p.length) o.parts = p; return Object.keys(o).length ? o : null;
+}
 function shapeFor(it) {
+  if (it.art && Object.hasOwn(SHAPES, it.art.shape || '')) return it.art.shape;
   const n = (it.name || '').toLowerCase(), has = (...w) => w.some(x => n.includes(x));
   switch (it.cat) {
     case 'tee': return has('henley', 'long sleeve') ? 'henley' : 'tee';
@@ -52,13 +85,20 @@ const clipDefs = () => `<svg width="0" height="0" style="position:absolute" aria
 function garment(it) {
   const s = shapeFor(it), c = isHex(it.color) ? it.color : '#8a8f9c', id = 'g-' + s, [r, g, b] = rgb(c), lum = r * .3 + g * .59 + b * .11;
   const c2 = isHex(it.color2) ? it.color2 : lum < 110 ? '#e9e2d6' : '#2f3444', line = lum < 90 ? '#ffffff80' : '#1c0a1f66', p = SHAPES[s], P = it.pattern;
-  const pat = P === 'plaid' ? `<path d="M16 0v100M38 0v100M62 0v100M84 0v100M0 14h100M0 36h100M0 58h100M0 80h100" stroke="${c2}" stroke-width="8" opacity=".5"/><path d="M27 0v100M50 0v100M73 0v100M0 25h100M0 47h100M0 69h100M0 91h100" stroke="${c2}" stroke-width="1.6" opacity=".75"/>`
+  const art = it.art || {}, c3 = isHex(art.c3) ? art.c3 : c2, c4 = isHex(art.c4) ? art.c4 : line, parts = (Array.isArray(art.parts) ? art.parts : []).filter(k => Object.hasOwn(PARTS, k)).map(k => PARTS[k]);
+  const pat = P === 'plaid' && plaid(art.plaid, c2, isHex(art.c3) ? c3 : '', c4) || (P === 'quilt' && art.quilt === 'box' ? `<path d="${[22, 29, 36, 43, 50, 57, 64, 71, 78, 85].map(y => `M0 ${y}q12 1.500 25 0t25 0 25 0 25 0`).join('')}M20 0v100M40 0v100M60 0v100M80 0v100" stroke="#000" stroke-width="1" opacity=".34"/>`
+    : P === 'fleck' && art.fleck === 'fine' ? `<path d="${Array.from({ length: 150 }, (_, i) => `M${(i * 37.7) % 100 | 0} ${8 + (i * 23.3) % 86 | 0}h.1`).join('')}" stroke="${c2}" stroke-width="1.100" stroke-linecap="round" opacity=".7"/>`
+    : P === 'knit' && art.knit === 'rib' ? `<path d="${Array.from({ length: 24 }, (_, i) => `M${4 + i * 4} 0v100`).join('')}" stroke="${line}" stroke-width="1.300" opacity=".55"/>`
+    : P === 'stripe' && art.stripe === 'pin' ? `<path d="${Array.from({ length: 16 }, (_, i) => `M${5 + i * 6} 0v100`).join('')}" stroke="${c2}" stroke-width=".9" stroke-dasharray="2.500 1.500" opacity=".75"/><path d="${Array.from({ length: 16 }, (_, i) => `M${8 + i * 6} 0v100`).join('')}" stroke="${c3}" stroke-width=".9" opacity=".7"/>`
+    : P === 'plaid' ? `<path d="M16 0v100M38 0v100M62 0v100M84 0v100M0 14h100M0 36h100M0 58h100M0 80h100" stroke="${c2}" stroke-width="8" opacity=".5"/><path d="M27 0v100M50 0v100M73 0v100M0 25h100M0 47h100M0 69h100M0 91h100" stroke="${c2}" stroke-width="1.6" opacity=".75"/>`
     : P === 'windowpane' ? `<path d="M14 0v100M32 0v100M50 0v100M68 0v100M86 0v100M0 16h100M0 36h100M0 56h100M0 76h100" stroke="${c2}" stroke-width="1" opacity=".6"/>`
     : P === 'stripe' ? `<path d="M10 0v100M18 0v100M26 0v100M34 0v100M42 0v100M50 0v100M58 0v100M66 0v100M74 0v100M82 0v100M90 0v100" stroke="${c2}" stroke-width="1.8" opacity=".55"/>`
     : P === 'quilt' ? `<path d="M-20 40 60-40M-20 58 78-40M-20 76 96-40M-20 94 114-40M-20 112 132-40M-2 112 132-22M16 112 132-4M34 112 132 14M52 112 132 32M120 40 40-40M120 58 22-40M120 76 4-40M120 94-14-40M120 112-32-40M102 112-32-22M84 112-32-4M66 112-32 14M48 112-32 32" stroke="${line}" stroke-width=".7" opacity=".6"/>`
     : P === 'knit' ? `<path d="M34 26v60M40 26v60M46 26v60M52 26v60M58 26v60M64 26v60M70 26v60M12 40l8 4M10 48l8 4M9 56l8 4M88 40l-8 4M90 48l-8 4M91 56l-8 4" stroke="${line}" stroke-width="2.4" stroke-dasharray="3 3"/>`
-    : P === 'fleck' ? `<path d="M22 30h1M36 32h1M46 40h1M60 34h1M66 46h1M40 54h1M54 58h1M34 66h1M62 68h1M46 76h1M58 82h1M36 82h1M76 30h1M52 28h1" stroke="${c2}" stroke-width="2.4" stroke-linecap="round"/>` : '';
+    : P === 'fleck' ? `<path d="M22 30h1M36 32h1M46 40h1M60 34h1M66 46h1M40 54h1M54 58h1M34 66h1M62 68h1M46 76h1M58 82h1M36 82h1M76 30h1M52 28h1" stroke="${c2}" stroke-width="2.4" stroke-linecap="round"/>` : '');
+  const under = parts.map(p => (p.fill ? `<path d="${p.fill}" fill="${c3}"/>` : '') + (p.fill && p.c4 ? `<path d="${p.c4}" stroke="${c4}" stroke-width="1.200"/>` : '')).join('');
+  const over = parts.map(p => (p.line ? `<path d="${p.line}" stroke="${line}" stroke-width="1.300"/>` : '') + (p.c3 ? `<path d="${p.c3}" stroke="${c3}" stroke-width="1.400"/>` : '') + (p.fill3 ? `<path d="${p.fill3}" fill="${c3}"/>` : '') + (p.fill4 ? `<path d="${p.fill4}" fill="${c4}"/>` : '')).join('');
   const er = s === 'belt' ? 'fill-rule="evenodd"' : '';
-  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${p}" ${er} transform="translate(2.5 3.5)" fill="#1c0a1f" opacity=".22"/><path d="${p}" ${er} fill="${c}"/><g clip-path="url(#${id})" fill="none">${pat}<path d="M62 0h50v100H56Z" fill="#1c0a1f" opacity=".1"/></g><path d="${DETAIL[s]}" fill="none" stroke="${s === 'jeans' ? '#e0a458' : line}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="${p}" fill="none" stroke="${line}" stroke-width="1.3"/></svg>`;
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${p}" ${er} transform="translate(2.5 3.5)" fill="#1c0a1f" opacity=".22"/><path d="${p}" ${er} fill="${c}"/><g clip-path="url(#${id})" fill="none">${pat}${under}<path d="M62 0h50v100H56Z" fill="#1c0a1f" opacity=".1"/></g><path d="${parts.length && BARE[s] || DETAIL[s]}" fill="none" stroke="${s === 'jeans' ? isHex(art.stitch) ? art.stitch : '#e0a458' : line}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>${over && `<g fill="none" stroke-linecap="round" stroke-linejoin="round">${over}</g>`}<path d="${p}" fill="none" stroke="${line}" stroke-width="1.3"/></svg>`;
 }
-if (typeof module !== 'undefined') module.exports = { shapeFor, garment, SHAPES, DETAIL };
+if (typeof module !== 'undefined') module.exports = { cleanArt, clipDefs, shapeFor, garment, SHAPES, DETAIL };

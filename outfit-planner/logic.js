@@ -54,9 +54,12 @@ function family(hex) {
   if (h >= 260 && h < 325) return 'purple'; if (h >= 185 && h < 260) return 'blue'; if (h >= 60 && h < 185) return 'green';
   if (h >= 325 || h < 20) return 'red'; return s > .65 && l > .42 ? 'yellow' : 'brown';
 }
+// The color a piece is called wins over its exact shade, so a grayish olive still counts as green.
+const FWORDS = { black: /\bblack\b/, gray: /\b(gr[ae]y|charcoal|silver|slate(?! blue))\b/, white: /\b(white|cream|ivory|ecru|oatmeal)\b/, brown: /\b(brown|tan|khaki|beige|camel|taupe|chocolate)\b/, blue: /\b(blue|navy|denim|indigo|teal)\b/, green: /\b(green|olive|sage|khaki green)\b/, red: /\b(red|rust|burgundy|maroon|pink)\b/, purple: /\b(purple|plum|lavender|violet)\b/, yellow: /\b(yellow|gold|orange|mustard)\b/ };
+const famsOf = i => { const t = String(i.colorName || '').toLowerCase(), w = Object.keys(FWORDS).filter(k => FWORDS[k].test(t)); return w.length ? w : [family(i.color), ...(i.color2 && i.pattern !== 'solid' ? [family(i.color2)] : [])]; };
 const SYN = [[/50\d|jean|denim/i, 'jeans denim'], [/janoski|slip-on|sneaker/i, 'sneakers trainers'], [/cap\b/i, 'hat'], [/lace-up/i, 'dress shoes'], [/crew tee|pocket tee|flecked tee/i, 't-shirt']];
 const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pants', knit: 'jumper', tee: 't-shirt', shoes: 'footwear' };
-const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], FAMS[family(i.color)]?.[0], ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
+const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
   const t = String(notes || '').toLowerCase();
   return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'nofit' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
@@ -121,4 +124,4 @@ function cropBox(b, w, h) {
   if (r <= l || d <= t || (r - l) * (d - t) > 8800) return null;
   return [l / 100 * w, t / 100 * h, (r - l) / 100 * w, (d - t) / 100 * h].map(Math.round);
 }
-if (typeof module !== 'undefined') module.exports = { CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
+if (typeof module !== 'undefined') module.exports = { famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
