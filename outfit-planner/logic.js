@@ -1,6 +1,6 @@
 // Pure helpers: no page or storage access, so they can be tested on their own.
 const CATS = { top: 'Shirts', tee: 'T-shirts and henleys', knit: 'Sweaters and hoodies', layer: 'Jackets and overshirts', bottom: 'Pants and shorts', dress: 'Dresses and suits', shoes: 'Shoes', accessory: 'Accessories', bag: 'Bags', active: 'Swim and sport', basic: 'Socks, underwear, sleep' };
-const STATE = { ready: 'Ready to wear', wash: 'In the wash', order: 'On order', replace: 'Needs replacing', wish: 'Considering buying' };
+const STATE = { ready: 'Ready to wear', wash: 'In the wash', order: 'On order', replace: 'Needs replacing', wish: 'Shopping list' };
 const PATTERN = { solid: 'Solid', plaid: 'Plaid', windowpane: 'Windowpane', stripe: 'Stripe', quilt: 'Quilted', knit: 'Chunky knit', fleck: 'Flecked' };
 const WARM = { 1: 'Light', 2: 'Medium', 3: 'Warm' };
 const DRESS = { 1: 'Casual', 2: 'Smart', 3: 'Dressy' };
@@ -43,6 +43,8 @@ function splitPrice(price, notes) {
   return { price: p > 0 ? p : null, notes: m ? n.replace(m[0], '').replace(/^[\s,;]+|[\s,;]+$/g, '').replace(/,\s*,/g, ',') : n };
 }
 // Drops notes that stop being true when a piece changes status: "due Jan 4", "too tight", "stained, replace".
+// Things to buy are pieces with the status "wish". A size may be written in their notes, as "size L" or "try M".
+const sizeIn = notes => /\b(?:size|try) (xxl|xl|xs|[sml]|\d{1,2}(?:\.5|x\d\d)?)\b/i.exec(notes || '')?.[1].toUpperCase() || '';
 const WHY = { small: 'Too small or tight', big: 'Too big', worn: 'Worn out', stain: 'Stained', torn: 'Torn or broken', style: 'Not my style now', other: 'Other' };
 const guessWhy = notes => { const t = String(notes || '').toLowerCase(); return /\btoo (tight|small|short)|doesn.t fit/.test(t) ? 'small' : /\btoo (big|large|long|loose)/.test(t) ? 'big' : /stain/.test(t) ? 'stain' : /\btorn|\bhole|\brip|broken/.test(t) ? 'torn' : /worn out|threadbare/.test(t) ? 'worn' : ''; };
 const whyOf = i => i.why === 'other' ? i.whyText || WHY.other : WHY[i.why] || '';
@@ -88,7 +90,7 @@ function cleanItem(r) {
     state: r.state === 'nofit' ? 'replace' : STATE[r.state] ? r.state : r.own === false ? 'wish' : guessState(r.notes), ...splitPrice(r.price, r.notes)
   };
 }
-// Reads "name | category | color | warmth | dressiness | owned/considering | notes" lines. Returns null when the text isn't in that shape.
+// Reads "name | category | color | warmth | dressiness | owned/want to buy | notes" lines. Returns null when the text isn't in that shape.
 function parsePiped(text) {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean), full = lines.filter(l => (l.match(/\|/g) || []).length >= 3);
   if (!full.length || full.length < lines.length * .5) return null;
