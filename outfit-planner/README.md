@@ -10,6 +10,7 @@ It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with
 - `style.css`: layout and colors, light and dark
 - `logic.js`: rules with no page or storage code (reading lists, guessing types and status, packing lists, dates)
 - `wardrobe.js`: standard pieces (hats, coats, knits, bags and so on) a new photo can be matched to
+- `figure.js`: the cartoon that wears a full outfit, dressed in the same drawings
 - `garments.js`: the drawings of clothes and shoes, and the list of details (plaids, pockets, shoe shapes) Claude can use to draw a new piece from a picture. Drawings show everywhere; a real photo shows only on the piece's own page
 - `app.js`: storage, Claude requests, screens and actions
 
