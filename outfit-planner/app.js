@@ -226,6 +226,13 @@ const RULES = `Rules for outfits:
 - Read the notes and follow them. "Wear open" means that piece only works unbuttoned over a top. Tattered or worn pieces are for casual days at home, not for work, dinner or dressy plans.
 - A sweater, overshirt or jacket goes over a tee or shirt. Avoid putting two plaids together.
 - Match dressiness to the plan and warmth to the weather. Combine colors deliberately.`;
+const LAZYRULES = `
+This is a lazy day spent at home, so these come before the rules above:
+- Comfort first: soft, loose, easy pieces such as sweatshirts, hoodies, tees, joggers, drawstring or athletic shorts and cozy knits. No belts, stiff shirts, blazers or anything dressy.
+- Leave out shoes, bags, hats and outdoor layers. Socks are fine. An outfit is complete with just a top and a bottom.
+- Tattered or worn pieces are welcome. Save the nicest pieces for going out.
+- Dress for being indoors, with a warm knit or hoodie when it is cold out.
+- If their note about the day mentions going out, even briefly, add easy shoes and whatever layer the weather needs.`;
 let touched = 0; for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => touched = Date.now(), { passive: true, capture: true });
 const typing = e => !!e?.matches?.('textarea, input:not([type=checkbox]):not([type=color]):not([type=file])');
 const sugKey = o => o.k || o.name, ideasFor = d => (S.ideas[d]?.list || []).filter(o => o.items?.length && o.items.every(has));
@@ -245,7 +252,7 @@ async function suggest() {
 Plan: ${occ}${plan ? '. ' + plan : ''}
 Weather: ${wxText(wxFor(d))}
 ${style() ? 'Their style notes: ' + style() + '\n' : ''}
-${RULES}
+${RULES}${occ === LAZY ? LAZYRULES : ''}
 - Make the three clearly different from each other, and don't repeat a whole outfit worn or planned within ten days.
 - Leave out pieces marked "give it a rest" unless nothing else suits. Between pieces that suit equally well, choose the one not worn for longest.
 
@@ -479,7 +486,7 @@ function vToday() {
   const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div class="ohead"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${starBtn(chosen, 'day')}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
   const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<div class="row"><button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button>${meBtn(tripDay.items, `trip:${trip.id}:${trip.days.indexOf(tripDay)}`, 'on-sky')}</div></section>` : '';
   const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div class="ohead"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${starBtn(o, 'idea:' + sugKey(o))}</div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
-  const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="Lots of walking, drinks outside" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
+  const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="${S.occ === LAZY ? 'Movies, cooking, a quick coffee run' : 'Lots of walking, drinks outside'}" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
   return `<section class="band tight"><div class="in">${strip}<div class="row between title"><h1>${title}</h1>${wx}</div>${errHtml('wx')}${pick}${fromTrip}${cards}${ask}</div></section>`;
 }
 const CATSHORT = { top: 'Shirts', tee: 'Tees', knit: 'Sweaters', layer: 'Jackets', bottom: 'Pants', dress: 'Dresses, suits', shoes: 'Shoes', accessory: 'Accessories', bag: 'Bags', active: 'Sport', basic: 'Socks, basics' };
