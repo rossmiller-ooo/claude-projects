@@ -121,7 +121,7 @@ function shapeFor(it) {
     case 'knit': return has('hoodie', 'hooded') ? 'hoodie' : 'sweater';
     case 'bottom': return has('shorts') ? 'shorts' : has('skirt') ? 'skirt' : has('jean', '501', '502', '505', '511', 'denim') ? 'jeans' : 'trousers';
     case 'dress': return has('suit', 'tux') ? 'blazer' : 'dress';
-    case 'layer': return has('vest') ? 'vest' : has('blazer', 'sport coat') ? 'blazer' : has('overshirt') ? 'overshirt' : has('hood') ? 'hoodjacket' : 'jacket';
+    case 'layer': return has('vest') ? 'vest' : has('blazer', 'sport coat', 'suit jacket', 'suit coat', 'tuxedo') ? 'blazer' : has('overshirt') ? 'overshirt' : has('hood') ? 'hoodjacket' : 'jacket';
     case 'shoes': return has('square-toe', 'square toe', 'roper') ? 'workboot' : has('western', 'cowboy') ? 'western' : has('chelsea', 'blundstone') ? 'chelsea' : has('boot') ? 'laceboot' : has('loafer', 'moccasin') ? 'loafer' : has('slipper') ? 'clog' : has('slip') ? 'slipon' : has('waffle') ? 'runner' : has('slide', 'flip') ? 'slide' : has('clog', 'slipper', 'mule') ? 'clog' : has('heel', 'pump', 'stiletto') ? 'heel' : has('ballet', 'flats') ? 'flat' : has('sandal') ? 'sandal' : has('high-top', 'high top', 'hi-top') ? 'hightop' : has('sneaker', 'trainer', 'runner', 'running', 'nike', 'adidas', 'vans', 'new balance') || it.dressiness === 1 ? 'sneaker' : 'derby';
     case 'bag': return 'bag';
     case 'basic': return has('sock', 'tights') ? 'sock' : has('boxer', 'brief', 'underwear') ? 'shorts' : 'tee';
@@ -158,7 +158,56 @@ function kit(it, k) { // one piece from the standard wardrobe, in this item's co
   const one = ([d, t, w]) => w ? `<path d="${d}" fill="none" stroke="${C[t]}" stroke-width="${w}"${t === 'st' ? ' stroke-dasharray="2.200 1.600"' : ''}/>` : `<path d="${d}" fill="${C[t]}" stroke="${line}" stroke-width="1.200"/>`;
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><g transform="translate(2.5 3.5)" opacity=".22" fill="#1c0a1f">${layers.filter(l => !l[2]).map(l => `<path d="${l[0]}"/>`).join('')}</g><g stroke-linecap="round" stroke-linejoin="round">${layers.slice(0, last + 1).map(one).join('')}<g clip-path="url(#g-${k})" fill="none">${pat}<path d="M62 0h50v100H56Z" fill="#1c0a1f" opacity=".08"/></g>${pat ? layers.slice(0, last).filter(l => l[2]).map(one).join('') + layers.slice(0, last + 1).filter(l => l[1] === 'main' && !l[2]).map(l => `<path d="${l[0]}" fill="none" stroke="${line}" stroke-width="1.200"/>`).join('') : ''}${layers.slice(last + 1).map(one).join('')}</g></svg>`;
 }
+/* ---------- drawings made for one piece ---------- */
+// `draw` is a list of layers, back to front: {d: path, f: fill, s: stroke, w: stroke width, dash, cloth}. Paints are hex, or a tone of the piece's own color, so changing its color recolors it.
+const TONES = ['main', 'shade', 'deep', 'light', 'line'], paint = v => TONES.includes(v) || isHex(v);
+function pathBox(d) { // rough bounds from every point in the path, control points included; null when it isn't a path
+  const t = d.match(/[a-z]|-?(?:\d+\.?\d*|\.\d+)/gi) || [], N = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7 }; let x = 0, y = 0, x0 = 0, y0 = 0, c = '', i = 0; const b = [1e9, 1e9, -1e9, -1e9];
+  const see = (u, v) => { b[0] = Math.min(b[0], u); b[1] = Math.min(b[1], v); b[2] = Math.max(b[2], u); b[3] = Math.max(b[3], v); };
+  while (i < t.length) {
+    if (/[a-z]/i.test(t[i])) { c = t[i++]; if (/z/i.test(c)) { x = x0; y = y0; continue; } }
+    const k = c.toLowerCase(), n = N[k], rel = c === k; if (!n) return null; const v = t.slice(i, i + n).map(Number); i += n; if (v.length < n || v.some(Number.isNaN)) return null;
+    if (k === 'h') x = v[0] + (rel ? x : 0); else if (k === 'v') y = v[0] + (rel ? y : 0); else { const q = k === 'a' ? v.slice(5) : v, X = rel ? x : 0, Y = rel ? y : 0; for (let j = 0; j < q.length; j += 2) see(q[j] + X, q[j + 1] + Y); x = q.at(-2) + X; y = q.at(-1) + Y; }
+    see(x, y); if (k === 'm') { x0 = x; y0 = y; c = rel ? 'l' : 'L'; }
+  }
+  return b[0] > b[2] ? null : b;
+}
+const boxOf = l => l.map(x => pathBox(x.d)).filter(Boolean).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [1e9, 1e9, -1e9, -1e9]);
+function cleanDraw(l) { // only plain paths and colors get through, whoever wrote them; null when what is left isn't a drawing
+  if (!Array.isArray(l)) return null; const out = []; let size = 0;
+  for (const x of l.slice(0, 70)) {
+    const d = typeof x?.d === 'string' ? x.d.trim() : ''; if (!d || d.length > 1500 || !/^[Mm][MmLlHhVvCcSsQqTtAaZz\d\s.,-]*$/.test(d)) continue;
+    const b = pathBox(d); if (!b || b[0] < -4 || b[1] < -4 || b[2] > 104 || b[3] > 104) continue;
+    const o = { d }; if (paint(x.f)) o.f = x.f; if (paint(x.s)) o.s = x.s; if (!o.f && !o.s) continue; const w = Number(x.w); if (x.w != null && w >= 0 && w <= 8) o.w = w; if (x.dash) o.dash = true; if (x.cloth && o.f) o.cloth = true;
+    size += d.length; if (size > 14000) break; out.push(o);
+  }
+  const solid = out.filter(x => x.f), b = boxOf(solid); return out.length > 3 && solid.length && Math.max(b[2] - b[0], b[3] - b[1]) > 45 ? out : null;
+}
+const drawSeen = new WeakMap(); // checking a drawing takes a moment, and tiles redraw often
+function drawn(it) {
+  if (!Array.isArray(it.draw)) return ''; if (!drawSeen.has(it.draw)) drawSeen.set(it.draw, cleanDraw(it.draw)); const l = drawSeen.get(it.draw); if (!l) return ''; const main = isHex(it.color) ? it.color : '#8a8f9c', dark = lumOf(main) < 75, art = it.art || {};
+  const C = { main, shade: mix(main, '#1c0a1f', dark ? .3 : .16), deep: mix(main, '#1c0a1f', .45), light: mix(main, '#ffffff', dark ? .1 : .2), line: dark ? '#ffffff78' : '#1c0a1f78' }, P = v => C[v] || v;
+  const c2 = isHex(it.color2) ? it.color2 : dark ? '#e9e2d6' : '#2f3444', cloth = l.some(x => x.cloth) ? patternOf(it, { c2, c3: isHex(art.c3) ? art.c3 : c2, c4: isHex(art.c4) ? art.c4 : C.line, line: C.line }) : '';
+  const id = d => 'd' + [...d].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><g transform="translate(2.5 3)" fill="#1c0a1f" opacity=".22">${l.filter(x => x.f).slice(0, 12).map(x => `<path d="${x.d}"/>`).join('')}</g><g stroke-linecap="round" stroke-linejoin="round">${l.map(x => {
+    const w = x.w ?? (x.f ? 1.1 : 1.3), edge = w ? `stroke="${P(x.s || 'line')}" stroke-width="${w}"${x.dash ? ' stroke-dasharray="1.800 1.400"' : ''}` : '';
+    return x.cloth && cloth ? `<path d="${x.d}" fill="${P(x.f)}"/><clipPath id="${id(x.d)}"><path d="${x.d}"/></clipPath><g clip-path="url(#${id(x.d)})" fill="none">${cloth}</g><path d="${x.d}" fill="none" ${edge}/>` : `<path d="${x.d}" fill="${x.f ? P(x.f) : 'none'}" ${edge}/>`;
+  }).join('')}</g></svg>`;
+}
+// The standard drawing as layers: what Claude starts from, so a piece keeps the size and place every other drawing has.
+function startDraw(it) {
+  const main = isHex(it.color) ? it.color.toLowerCase() : '#8a8f9c', at = (t, k) => (t.match(new RegExp(` ${k}="([^"]*)"`)) || [])[1], tone = v => !v || v === 'none' ? '' : v.toLowerCase() === main ? 'main' : isHex(v) ? v : 'line';
+  const svg = garment({ ...it, draw: null }).replace(/<g [^>]*opacity="\.22"[^>]*>[\s\S]*?<\/g>/g, '').replace(/<g clip-path[\s\S]*?<\/g>/g, '');
+  return (svg.match(/<path [^>]*>/g) || []).filter(t => at(t, 'opacity') !== '.22').map(t => { const f = tone(at(t, 'fill')), s = tone(at(t, 'stroke')), w = +at(t, 'stroke-width'); return { d: at(t, 'd'), ...(f ? { f } : {}), ...(s && !f ? { s, w } : {}) }; }).filter(x => x.f || x.s);
+}
+const DRAWRULES = `The drawing is a list of layers, back to front, on a 100 by 100 canvas (y goes down). Each layer is {"d":"SVG path","f":"fill","s":"stroke","w":1.3,"dash":true}.
+- Paints are hex, or a tone of the piece's own color: "main", "shade" (a bit darker), "deep" (much darker), "light" (a bit lighter), "line" (the outline). Use the tones for its main material and hex for everything else. A filled layer gets a thin outline by itself; "w":0 turns that off. "dash" is for stitching. A line has "s" and "w" and no "f".
+- "cloth":true on a filled layer covers it with the piece's pattern (plaid, stripe, fleck, knit or quilt), so don't draw that pattern yourself.
+- Path commands M L H V C S Q T A Z only, no text, points between 0 and 100. Use 15 to 45 layers.
+- Flat and clean, like a well-made icon: a true silhouette, then the seams, panels, soles, collars, pockets, buttons, laces, logos and worn-in color that make this one recognizable. It is seen small, so make telling details big enough to read, and leave out wrinkles, hands, hangers and background.
+- Clothes face front and keep the start drawing's shoulders, collar height, cuffs and hem, because outfits are assembled from them. Shoes are side on, one shoe, toe to the right (mirror the photo if needed), filling the width, at their real height for that kind of shoe.`;
 function garment(it) {
+  if (it.draw) { const own = drawn(it); if (own) return own; }
   if (it.cat === 'shoes') return shoe(it, shapeFor(it));
   const s = shapeFor(it); if (Object.hasOwn(KIT, s)) return kit(it, s);
   const c = isHex(it.color) ? it.color : '#8a8f9c', id = 'g-' + s, [r, g, b] = rgb(c), lum = r * .3 + g * .59 + b * .11;
@@ -170,4 +219,4 @@ function garment(it) {
   const er = s === 'belt' ? 'fill-rule="evenodd"' : '';
   return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${p}" ${er} transform="translate(2.5 3.5)" fill="#1c0a1f" opacity=".22"/><path d="${p}" ${er} fill="${c}"/><g clip-path="url(#${id})" fill="none">${pat}${under}<path d="M62 0h50v100H56Z" fill="#1c0a1f" opacity=".1"/></g><path d="${parts.length && BARE[s] || DETAIL[s]}" fill="none" stroke="${s === 'jeans' ? isHex(art.stitch) ? art.stitch : '#e0a458' : line}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>${over && `<g fill="none" stroke-linecap="round" stroke-linejoin="round">${over}</g>`}<path d="${p}" fill="none" stroke="${line}" stroke-width="1.3"/></svg>`;
 }
-if (typeof module !== 'undefined') module.exports = { SHOES, cleanArt, clipDefs, shapeFor, garment, SHAPES, DETAIL };
+if (typeof module !== 'undefined') module.exports = { cleanDraw, startDraw, pathBox, boxOf, SHOES, cleanArt, clipDefs, shapeFor, garment, SHAPES, DETAIL };

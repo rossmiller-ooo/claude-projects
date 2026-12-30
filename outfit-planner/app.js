@@ -253,6 +253,49 @@ Reply with only JSON: {"travel":["c1"],"days":[{"date":"YYYY-MM-DD","plan":"thre
   if (ok) { if (undo) toast('New plan made. Your last one is kept.', () => restorePlan(id)); else if (S.view !== 'trip') toast(`Your ${t.dest} plan is ready.`); }
 }
 
+/* ---------- drawing a piece from its own photo ---------- */
+// A piece saved with a new photo carries `redraw` until Claude has drawn it, so a closed page picks up where it stopped. The standard drawing shows meanwhile.
+let drawing = '', drawHold = false; const drawTries = {}, drawAsked = new Set();
+const canDraw = () => !!(sample && limits.images && assets), toDraw = () => all().filter(i => i.redraw && i.photo && i.state !== 'wish').sort((a, b) => (b.at || 0) - (a.at || 0));
+const drawMsg = i => !i?.redraw || !i.photo || i.state === 'wish' || !canDraw() ? '' : drawing === i.id ? '<div class="busy" role="status"><span>Drawing this one from your photo…</span></div>' : drawHold ? `<p class="note">The drawing from your photo isn’t done yet. <button type="button" class="link" data-a="redraw" data-id="${i.id}">Try now</button></p>` : '<div class="busy" role="status"><span>Waiting to be drawn from your photo…</span></div>';
+function showDraw(id) { render(); if (S.dlg?.name === 'item' && S.dlg.arg.id === id) { itemRows(); $('drawMsg').innerHTML = drawMsg(S.items[id]); $('redrawBtn').hidden = !!S.items[id]?.redraw; } }
+const raster = (svg, size = 640) => new Promise((ok, no) => { // the drawing as a picture, so Claude can look at what it made
+  const im = new Image(), url = URL.createObjectURL(new Blob([svg.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" `)], { type: 'image/svg+xml' })), end = f => v => { URL.revokeObjectURL(url); f(v); };
+  im.onload = () => { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); g.fillStyle = '#bcd5ff'; g.fillRect(0, 0, size, size); g.drawImage(im, 0, 0, size, size); c.toBlob(b => b ? end(ok)(b) : end(no)(new Error('blob')), 'image/jpeg', .9); }; im.onerror = () => end(no)(new Error('svg')); im.src = url;
+});
+async function drawPiece(i) { // two looks at the photo: one to draw it, one to compare the drawing with it and put it right
+  const res = await fetch('/_blob/' + i.photo); if (!res.ok) throw { code: res.status === 404 ? 'image_rejected' : 'unavailable' }; const photo = await res.blob(), opt = { signal: new AbortController().signal, cache: false, modelTier: 'complex' };
+  const what = `${i.name}${i.colorName ? ', ' + i.colorName : ''} (${CATS[i.cat]}${i.pattern && i.pattern !== 'solid' ? ', ' + PATTERN[i.pattern] : ''}). "main" is ${i.color}.`, ask = 'Reply with only JSON: {"layers":[{"d":"M9 23...Z","f":"main"},{"d":"M20 30L40 50","s":"deep","w":1,"dash":true}]}';
+  const first = await sample.json(`Draw this exact piece of clothing for a closet app, from its photo: ${what} Draw only that piece, not a generic one of its kind.
+${DRAWRULES}
+Before drawing, look for what sets this piece apart: its proportions, collar or opening, panels and seams, pockets, fastenings, sole and toe shape, logos and where they sit, lining, contrast stitching, second colors.
+The standard drawing for this kind of piece is below, for size and place. Change every part of it that differs from the photo, and add what is missing:
+${JSON.stringify(startDraw(i)).slice(0, 5000)}
+${ask}`, { ...opt, images: [photo] });
+  let draw = cleanDraw(first?.layers || first); if (!draw) throw { code: 'invalid_json' };
+  if ((limits.images.maxCount || 1) > 1) try {
+    const look = await raster(garment({ ...i, draw })), again = await sample.json(`The first picture is the photo of a piece of clothing: ${what} The second is a drawing of it for a closet app. Compare them closely: silhouette and proportions first, then each part's place and size, then colors, then missing or wrong details, and lines that stick out or don't meet.
+If someone who owns it would know it at a glance and nothing is off, reply {"good":true}. Otherwise put it right and send the whole drawing again.
+${DRAWRULES}
+The drawing's layers now:
+${JSON.stringify(draw)}
+${ask}, or {"good":true}`, { ...opt, images: [photo, look] });
+    draw = cleanDraw(again?.layers) || draw;
+  } catch (e) { console.warn('drawing not compared', e?.code || e); } // the first drawing is still made from the photo
+  return draw;
+}
+async function drawNext() {
+  if (drawing || drawHold || !S.ready || !canDraw()) return; const i = toDraw()[0]; if (!i) return; const id = i.id, prev = i.draw || null; drawing = id; showDraw(id);
+  try {
+    const draw = await drawPiece(i), now = S.items[id];
+    if (now && now.photo === i.photo && now.cat === i.cat && now.pattern === i.pattern && now.redraw && await patch('items', id, { draw, redraw: false }) && drawAsked.delete(id)) toast('Redrawn from your photo.', () => { patch('items', id, { draw: prev }); showDraw(id); });
+  } catch (e) {
+    if (['refused', 'image_rejected'].includes(e?.code) || ['invalid_json', 'truncated'].includes(e?.code) && (drawTries[id] = (drawTries[id] || 0) + 1) > 1) { delete drawTries[id]; await patch('items', id, { redraw: false }); if (drawAsked.delete(id)) toast('Claude couldn’t draw this one from its photo, so the drawing stays as it was. A clearer photo may help.'); }
+    else if (!['invalid_json', 'truncated'].includes(e?.code)) { drawHold = true; if (drawAsked.delete(id)) toast(say(e)); if (!e?.code) console.error(e); } // a limit or a lost connection: it waits for the next visit
+  }
+  drawing = ''; showDraw(id); drawNext();
+}
+
 /* ---------- adding clothes ---------- */
 async function shrink(src, box, max = 1100) {
   const bmp = await createImageBitmap(src), b = box ? cropBox(box, bmp.width, bmp.height) : null, [x, y, w, h] = b || [0, 0, bmp.width, bmp.height];
@@ -300,11 +343,13 @@ async function runQueue() { // each piece leaves the queue only once it is saved
     while ((q.rows.length || q.files.length) && !q.stop) {
       if (!q.rows.length) { await readBatch(q); drawQueue(); continue; }
       const x = q.rows[0], old = x.match && S.items[x.match];
-      if (x.blob && assets && !old?.photo) x.photo ||= await upload(x.blob, x.box);
+      const come = old && x.cam && ['order', 'wish'].includes(old.state), anew = come && old.ask !== undefined; // its earlier picture was only of something like it
+      if (x.blob && assets && (!old?.photo || anew)) x.photo ||= await upload(x.blob, x.box);
       if (old) { // redraw it from the photo unless it was drawn from one before; a new picture of something ordered means it is here
-        const here = x.cam && ['order', 'wish'].includes(old.state), d = { ...(old.art ? {} : { color: x.it.color, color2: x.it.color2, pattern: x.it.pattern, ...(x.art ? { art: x.art } : {}) }), ...(here ? { state: 'ready', due: '', notes: arrived(old.notes, old.state) } : {}), ...(x.photo ? { photo: x.photo } : {}) };
+        const here = come, d = { ...(old.art && !anew ? {} : { color: x.it.color, color2: x.it.color2, pattern: x.it.pattern, ...(x.art ? { art: x.art } : {}) }), ...(here ? { state: 'ready', due: '', notes: arrived(old.notes, old.state) } : {}), ...(x.photo ? { photo: x.photo, redraw: true } : {}) };
+        if (anew && old.photo && x.photo) put('trash', uid(), { kind: 'photo', ref: old.id, data: bare(old), at: Date.now() });
         if (Object.keys(d).length && !await patch('items', old.id, d)) throw { code: 'unavailable' }; here ? q.arrived++ : q.matched++; if (old.state === 'wish' && !here) q.wished++; q.last = old.id;
-      } else { q.last = x.id; if (!await put('items', x.id, { ...x.it, ...(x.art ? { art: x.art } : {}), ...(x.photo ? { photo: x.photo } : {}), at: Date.now() })) throw { code: 'unavailable' }; q.added++; reveal(x.it); }
+      } else { q.last = x.id; if (!await put('items', x.id, { ...x.it, ...(x.art ? { art: x.art } : {}), ...(x.photo ? { photo: x.photo, redraw: true } : {}), at: Date.now() })) throw { code: 'unavailable' }; q.added++; reveal(x.it); }
       q.rows.shift(); drawQueue();
     }
     if (q.stop) q.paused = 'Stopped.';
@@ -312,13 +357,13 @@ async function runQueue() { // each piece leaves the queue only once it is saved
   q.running = false; drawQueue();
   if (q.camera && !q.paused && q.added + q.matched + q.arrived === 1 && !S.dlg && has(q.last)) { // one piece: show it at once to check
     S.queue = null; drawQueue(); if (location.hash !== '#closet') { location.hash = 'closet'; await pause(150); }
-    openDlg('item', { id: q.last }); toast(q.added ? 'Added to your closet. Check the details below.' : q.arrived ? 'This was on your list, so it’s now marked ready to wear.' : 'You already have this one in your closet.');
+    openDlg('item', { id: q.last }); toast(q.added ? canDraw() ? 'Added to your closet. Check the details while Claude draws it.' : 'Added to your closet. Check the details below.' : q.arrived ? 'This was on your list, so it’s now marked ready to wear.' : 'You already have this one in your closet.');
   }
 }
 function drawQueue() {
   const q = S.queue, el = $('queue'); if (!q) { el.hidden = true; return; }
   const got = [`${q.added} added`, q.arrived && `${q.arrived} marked as arrived`, q.matched && `${q.matched} matched to pieces you had`, q.wished && `${q.wished} still on your shopping list`, q.bad && `${q.bad} photo${q.bad > 1 ? 's' : ''} couldn’t be read`].filter(Boolean).join(', ');
-  const msg = !q.running && q.camera && !q.paused && !q.added && !q.matched && !q.arrived ? 'Claude couldn’t make out a piece in that picture. Lay it flat in good light and try again.' : q.running ? q.camera ? 'Drawing your new piece. This can take up to a minute. Keep this page open.' : `Sorting photos, ${q.done} of ${q.total} read. ${got}. Keep this page open.` : q.files.length || q.rows.length ? `${q.paused} ${got}. ${q.files.length ? q.files.length + ' left.' : 'A few pieces left.'}` : `Photos done: ${got}.`;
+  const msg = !q.running && q.camera && !q.paused && !q.added && !q.matched && !q.arrived ? 'Claude couldn’t make out a piece in that picture. Lay it flat in good light and try again.' : q.running ? q.camera ? 'Looking at your new piece. This can take up to a minute. Keep this page open.' : `Sorting photos, ${q.done} of ${q.total} read. ${got}. Keep this page open.` : q.files.length || q.rows.length ? `${q.paused} ${got}. ${q.files.length ? q.files.length + ' left.' : 'A few pieces left.'}` : `Photos done: ${got}.`;
   el.hidden = false; el.innerHTML = `<div class="row"><span>${esc(msg)}</span><span class="row">${q.running ? '<button class="link" data-a="q-stop">Stop</button>' : (q.files.length || q.rows.length ? '<button class="link" data-a="q-go">Resume</button>' : '') + '<button class="link" data-a="q-close">Close</button>'}</span></div>`;
 }
 async function addList(text) {
@@ -381,7 +426,7 @@ function closetSort(l, st) {
 const short = d => fmt(d, { month: 'short', day: 'numeric' });
 function tile(i, act, st, pressed) {
   const wore = st?.[i.id], line = i.state === 'wish' ? [i.price && money(i.price), i.notes].filter(Boolean).join(', ') : i.state === 'order' && i.due ? `Due ${short(i.due)}` : S.sort === 'least' && !act.startsWith('pick') && !off(i) ? (wore ? `Worn ${short(wore.last)}` : 'Not worn yet') : i.notes || (wore ? `Worn ${short(wore.last)}` : '');
-  return `<button class="tile ${off(i) && i.state !== 'wish' ? 'off' : ''}" data-a="${act}" data-id="${i.id}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} aria-label="${esc(label(i))}${off(i) ? ', ' + STAG[i.state] : ''}${line ? ', ' + esc(line) : ''}"><span class="frame">${pic(i)}${off(i) && !(S.st === i.state && act === 'item') ? `<span class="tag">${STAG[i.state]}</span>` : ''}</span><span class="nm">${esc(label(i))}</span>${line ? `<small>${esc(line)}</small>` : ''}</button>`;
+  return `<button class="tile ${off(i) && i.state !== 'wish' ? 'off' : ''}" data-a="${act}" data-id="${i.id}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} aria-label="${esc(label(i))}${off(i) ? ', ' + STAG[i.state] : ''}${line ? ', ' + esc(line) : ''}"><span class="frame">${pic(i)}${drawing === i.id ? '<span class="tag">Drawing…</span>' : off(i) && !(S.st === i.state && act === 'item') ? `<span class="tag">${STAG[i.state]}</span>` : ''}</span><span class="nm">${esc(label(i))}</span>${line ? `<small>${esc(line)}</small>` : ''}</button>`;
 }
 const WAND = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20 14 10M12 8l4 4"/><path d="M18 2v4M16 4h4M20 13v3M18.500 14.500h3M8 3v3M6.500 4.500h3"/></svg>';
 const bought = id => all().find(i => i.replaces === id);
@@ -533,7 +578,7 @@ function draw() {
   if (S.noDb) h = `<section class="band"><div class="in"><h1>Sign in to open your closet</h1><p>Your clothes are saved privately with this page. Open it from your Claude account to see them.</p></div></section>`;
   else if (!S.ready) h = `<section class="band"><p>${S.late ? 'Your closet can’t be reached yet. Check your connection. This page keeps trying.' : 'Opening your closet…'}</p></section>`;
   else if (S.view === 'trash') h = vTrash(); else if (S.view === 'trips') h = vTrips(); else if (S.view === 'trip') h = vTrip(); else if (!all().length) h = emptyCloset() + (Object.keys(S.trash).length ? `<section class="band"><div class="in">${binLink()}</div></section>` : ''); else h = S.view === 'closet' ? vCloset() : vToday();
-  autoWeather();
+  autoWeather(); drawNext();
   if (h === lastHtml) return; lastHtml = h;
   const f = document.activeElement, inMain = main.contains(f), fid = inMain ? f.id : '', fa = inMain && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null, sel = fid && 'selectionStart' in f ? [f.selectionStart, f.selectionEnd] : null;
   const X = ['.sugs'].map(q => [q, main.querySelector(q)?.scrollLeft]);
@@ -582,7 +627,7 @@ const DLG = {
   item({ id }) {
     const i = S.items[id] || { cat: S.cat !== 'all' ? S.cat : 'top', warmth: 2, dressiness: 1, state: S.st === 'all' ? 'ready' : S.st === 'shop' ? 'wish' : S.st, pattern: 'solid', color: '#3a68b5' }, st = id && wearStats(S.days, today())[id], s = stateOf(i), ph = id ? i.photo : S.dlg.photo;
     const quick = !id || s === 'ready' ? '' : `<div class="row quick">${{ order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>', replace: `${bought(id) ? '' : `<button type="button" class="btn go" data-a="replace" data-id="${id}">${S.shop[id] ? 'See it on the shopping list' : 'Replace'}</button>`}<button type="button" class="btn" data-a="quick" data-id="ready">Wear it again</button>` }[s]}</div>`;
-    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div>${quick}
+    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div><div id="drawMsg">${id ? drawMsg(i) : ''}</div>${quick}
     <label for="iName">Name<input id="iName" required maxlength="80" value="${esc(i.name || '')}" placeholder="Navy linen shirt" autocomplete="off"></label>
     <div class="g2"><label for="iCat">Type<select id="iCat">${opt(CATS, i.cat)}</select></label><label for="iState">Status<select id="iState">${opt(id && s !== 'wish' ? Object.fromEntries(Object.entries(STATE).filter(([k]) => k !== 'wish')) : STATE, s)}</select></label></div>
     <div class="g2" id="whyRow" ${s === 'replace' ? '' : 'hidden'}><label for="iWhy">Why replace it<select id="iWhy">${opt({ '': 'Choose a reason', ...WHY }, i.why || '')}</select></label><label for="iWhyText" id="whyTextRow" ${i.why === 'other' ? '' : 'hidden'}>Reason<input id="iWhyText" maxlength="60" value="${esc(i.whyText || '')}" autocomplete="off"></label></div>
@@ -593,7 +638,7 @@ const DLG = {
     <div class="g2"><label for="iPat">Pattern<select id="iPat">${opt(PATTERN, i.pattern || 'solid')}</select></label><label for="iColor2" id="c2Row" ${(i.pattern || 'solid') === 'solid' ? 'hidden' : ''}>Pattern color<input type="color" id="iColor2" value="${esc(i.color2 || '#2f3444')}"></label></div>
     <label for="iNotes">Notes<textarea id="iNotes" rows="2" maxlength="300" placeholder="Fit, fabric, how you wear it">${esc(i.notes || '')}</textarea></label>
     ${st ? `<p class="dim">Worn ${st.n} time${st.n > 1 ? 's' : ''}, last on ${fmt(st.last)}</p>` : ''}
-    <div class="row">${assets ? `<button type="button" class="btn" data-a="item-photo" ${S.dlg.busy ? 'disabled' : ''}>${S.dlg.busy ? 'Saving photo…' : ph ? 'Replace photo' : 'Add a photo'}</button>` : ''}${ph ? '<button type="button" class="link" data-a="item-nophoto">Remove photo</button>' : ''}</div>
+    <div class="row">${assets ? `<button type="button" class="btn" data-a="item-photo" ${S.dlg.busy ? 'disabled' : ''}>${S.dlg.busy ? 'Saving photo…' : ph ? 'Replace photo' : 'Add a photo'}</button>` : ''}${ph ? '<button type="button" class="link" data-a="item-nophoto">Remove photo</button>' : ''}${id && ph && s !== 'wish' && canDraw() ? `<button type="button" class="link" id="redrawBtn" data-a="redraw" data-id="${id}" ${i.redraw ? 'hidden' : ''}>Redraw from photo</button>` : '<span id="redrawBtn" hidden></span>'}</div>
     <div class="dfoot"><button class="btn go">${id ? 'Save changes' : 'Add to closet'}</button>${id ? `<button type="button" class="btn danger" data-a="item-del">Remove from ${s === 'wish' ? 'list' : 'closet'}</button>` : ''}</div></form>`;
   },
   me: ({ where }) => {
@@ -636,9 +681,11 @@ function drawDlg(keep) {
 const fields = () => Object.fromEntries([...dlg.querySelectorAll('input[id],textarea[id],select[id]')].map(e => [e.id, e.type === 'checkbox' ? e.checked : e.value]));
 const fill = v => { for (const k in v || {}) { const e = $(k); if (e && e !== document.activeElement && dlg.contains(e)) e.type === 'checkbox' ? e.checked = v[k] : e.value = v[k]; } };
 const draft = () => ({ name: $('iName').value.trim(), cat: $('iCat').value, color: $('iColor').value, pattern: $('iPat').value, color2: $('iPat').value === 'solid' ? '' : $('iColor2').value });
+// Its color can change and the drawing follows. Another type or pattern means it was drawn as the wrong thing.
+const redrawn = (o, v) => v.cat !== o.cat || v.pattern !== (o.pattern || 'solid') || v.pattern !== 'solid' && v.color2 !== (o.color2 || '#2f3444');
 function itemRows() { // keep the form's optional rows and preview in step with what is chosen
   if (S.dlg?.name !== 'item') return; const s = $('iState').value; $('dueRow').hidden = s !== 'order'; $('whyRow').hidden = s !== 'replace'; $('whyTextRow').hidden = $('iWhy').value !== 'other'; $('wishRow').hidden = s !== 'wish'; $('c2Row').hidden = $('iPat').value === 'solid';
-  $('prev').innerHTML = pic({ ...draft(), dressiness: +$('iDress').value, art: S.items[S.dlg.arg.id]?.art });
+  const o = S.items[S.dlg.arg.id], v = draft(); $('prev').innerHTML = pic({ ...v, dressiness: +$('iDress').value, art: o?.art, draw: o?.draw && !redrawn(o, v) ? o.draw : null });
 }
 function openDlg(name, arg = {}) {
   const f = document.activeElement, from = S.dlg ? S.dlg.from : main.contains(f) && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null;
@@ -721,7 +768,7 @@ const A = {
     closeDlg(); patch('items', id, d); toast(`${label(d)}: ${STATE[to].toLowerCase()}.`, () => patch('items', id, old));
   },
   'photo-big': (_, b) => { const on = dlg.querySelector('.looks').classList.toggle('big'); dlg.querySelector('.real').setAttribute('aria-expanded', on); },
-  'item-photo': () => $('onePhoto').click(),
+  'item-photo': () => $('onePhoto').click(), redraw: id => { drawHold = false; delete drawTries[id]; drawAsked.add(id); patch('items', id, { redraw: true }); showDraw(id); drawNext(); },
   'item-nophoto': async () => { const id = S.dlg.arg.id; if (!id) { dropPhoto(S.dlg.photo); S.dlg.photo = null; return drawDlg(); } const { got, ...i } = bare(S.items[id]), undo = await toBin('photo', id, i); if (!undo) return; const show = () => S.dlg?.name === 'item' && drawDlg(); show(); toast('Photo moved to the donation bin.', async () => { await undo(); show(); }); },
   'item-del': () => { if (!canSave()) return; const id = S.dlg.arg.id; closeDlg(); removeItem(id); }, 'closet-del': id => canSave() && removeItem(id),
   replace: id => {
@@ -750,7 +797,7 @@ const A = {
     }
     const kind = E.want ? 'items' : 'shop', e = bare(S[kind][id]);
     const same = k === 'same', color = f.color || (same ? i.color : colorHex('', f.colorName || f.name)), size = sizeOf(E);
-    const d = { name: clip(same ? i.name : f.name, 80), cat: i.cat, warmth: i.warmth, dressiness: i.dressiness, colorName: same ? i.colorName || '' : f.colorName, color: same ? i.color : color, color2: same ? i.color2 || '' : '', pattern: same ? i.pattern || 'solid' : 'solid', ...(same && i.art ? { art: i.art } : {}), state: 'order', due: '', notes: size ? 'size ' + size : '', price: f.price, link: f.link, ...(E.want ? {} : { replaces: id }), at: Date.now() };
+    const d = { name: clip(same ? i.name : f.name, 80), cat: i.cat, warmth: i.warmth, dressiness: i.dressiness, colorName: same ? i.colorName || '' : f.colorName, color: same ? i.color : color, color2: same ? i.color2 || '' : '', pattern: same ? i.pattern || 'solid' : 'solid', ...(same && i.art ? { art: i.art } : {}), ...(same && i.draw ? { draw: i.draw } : {}), state: 'order', due: '', notes: size ? 'size ' + size : '', price: f.price, link: f.link, ...(E.want ? {} : { replaces: id }), at: Date.now() };
     const undo = await toBin(kind, id); if (!undo) return; put('items', nid, d); toast(`${label(d)} moved to On order.`, () => { del('items', nid); undo(); });
   },
   'q-stop': () => { S.queue.stop = true; S.queue.ctl?.abort(); }, 'q-go': () => runQueue(), 'q-close': () => { S.queue = null; drawQueue(); },
@@ -795,7 +842,7 @@ document.addEventListener('change', e => {
 async function onePhoto(f) { // the upload belongs to the dialog that started it, whatever is open when it ends
   const d = S.dlg, id = d?.arg.id; if (d?.name !== 'item') return; d.busy = true; d.failed = false; drawDlg();
   d.wait = upload(f).then(async photo => {
-    if (id) { const old = bare(S.items[id] || {}); if (!await patch('items', id, { photo })) dropPhoto(photo); else if (old.photo) put('trash', uid(), { kind: 'photo', ref: id, data: old, at: Date.now() }); }
+    if (id) { const old = bare(S.items[id] || {}); if (!await patch('items', id, { photo, redraw: true })) dropPhoto(photo); else if (old.photo) put('trash', uid(), { kind: 'photo', ref: id, data: old, at: Date.now() }); }
     else if (S.dlg === d) { dropPhoto(d.photo); d.photo = photo; } else dropPhoto(photo);
   }).catch(() => { d.failed = true; toast('That photo couldn’t be saved. Try a JPEG or PNG.'); }).finally(() => { d.busy = false; if (S.dlg === d) drawDlg(); });
 }
@@ -813,7 +860,7 @@ const F = {
   async item(form) {
     if (!canSave()) return; const D = S.dlg, id = D.arg.id; if (D.saving) return; const d = itemVals(); if (!d) return; if (!d.name) { toast('Give it a name first.'); return $('iName').focus(); }
     if (D.busy && !id) { D.saving = true; form.querySelector('.go').textContent = 'Saving photo…'; await D.wait; D.saving = false; if (S.dlg !== D) return; }
-    if (id) { const o = S.items[id], turned = o.look && ['name', 'cat', 'colorName', 'pattern'].some(k => (o[k] || '') !== (d[k] || '')); patch('items', id, { ...d, ...(turned ? { look: '' } : {}) }); } else { D.saved = true; reveal(d); put('items', uid(), { ...d, ...(D.photo ? { photo: D.photo } : {}), at: Date.now() }); }
+    if (id) { const o = S.items[id], turned = o.look && ['name', 'cat', 'colorName', 'pattern'].some(k => (o[k] || '') !== (d[k] || '')); patch('items', id, { ...d, ...(turned ? { look: '' } : {}), ...(o.draw && redrawn(o, d) ? { draw: null, redraw: !!o.photo } : {}) }); } else { D.saved = true; reveal(d); put('items', uid(), { ...d, ...(D.photo ? { photo: D.photo, redraw: true } : {}), at: Date.now() }); }
     closeDlg(); toast(D.failed && !D.photo && !id ? `${d.name} added, but its photo couldn’t be saved. Open it to try again.` : id ? 'Changes saved.' : `${d.name} added.`);
   },
   paste() { const t = $('pText').value; if (t.trim()) addList(t); },
