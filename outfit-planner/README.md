@@ -22,7 +22,7 @@ It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with
 | `days/{date}` | the outfit chosen for a day |
 | `ideas/{date}` | suggested outfits for a day |
 | `shop/{id}` | shopping list: a piece to replace and what was found |
-| `trash/{id}` | anything deleted, kept until the trash is emptied |
+| `trash/{id}` | anything deleted, kept until the donation bin is emptied |
 | `trips/{id}` | dates, daily outfits, extras and what is packed |
 | `prefs/main` | home city, sizes and style notes |
 
