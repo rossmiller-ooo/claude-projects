@@ -1,5 +1,5 @@
 {
-const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
+const $ = id => document.getElementById(id), main = $('main'), page = $('page'), dlg = $('dlg');
 const S = {
   view: 'today', tripId: null, date: iso(new Date()), day: iso(new Date()), occ: 'Everyday', plan: '', wx: {}, ideas: {},
   st: 'all', cat: 'all', f: { warm: [], dress: [], color: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
@@ -619,7 +619,7 @@ function savePick(sel) {
   toastEl.hidden = true; // an older Undo must not reach past this change
   if (t.idea) { const l = ideasFor(t.date); if (!l.some(o => sugKey(o) === t.idea)) return toast('Those ideas have been replaced by new ones.'); return setIdeas(t.date, l.map(o => sugKey(o) === t.idea ? { ...o, items: sel } : o).filter(o => o.items.length)); }
   if (t.trip) { const tr = S.trips[t.trip]; if (!tr || S.jobs['trip-' + t.trip]) return toast('The trip is being planned. Try again when it’s done.'); const gone = init.filter(i => !sel.includes(i)), days = tr.days.map(d => d.date === t.date ? { ...d, items: sel } : d), left = new Set(packIds({ ...tr, days }, has)); return tripSave(tr.id, { days }, Object.fromEntries(gone.filter(i => !left.has(i)).map(i => [i, false]))); }
-  if (sel.join() === init.join()) return; const old = S.days[t.date]; setDay(t.date, sel, { why: '' }); if (!sel.length) return; scrollTo(0, 0);
+  if (sel.join() === init.join()) return; const old = S.days[t.date]; setDay(t.date, sel, { why: '' }); if (!sel.length) return; page.scrollTo(0, 0);
   toast(`Outfit saved for ${t.date === today() ? 'today' : fmt(t.date, { weekday: 'long' })}.`, () => old ? put('days', t.date, bare(old)) : del('days', t.date));
 }
 // "packed" is merged key by key in storage, so it is written that way here too.
@@ -658,7 +658,7 @@ const A = {
   suggest: () => { if (!canSave()) return; if (!wearable().length) return toast('Nothing is ready to wear. Change a piece’s status in your closet first.'); suggest(); },
   wear: k => {
     if (!canSave()) return; const d = S.date, l = ideasFor(d), n = l.findIndex(o => sugKey(o) === k), o = l[n], old = S.days[d]; if (!o) return;
-    put('days', d, { items: o.items, name: o.name, why: o.why, occ: S.occ, at: Date.now() }); setIdeas(d, l.filter(x => x !== o)); scrollTo({ top: 0 });
+    put('days', d, { items: o.items, name: o.name, why: o.why, occ: S.occ, at: Date.now() }); setIdeas(d, l.filter(x => x !== o)); page.scrollTo({ top: 0 });
     toast(`Outfit saved for ${d === today() ? 'today' : fmt(d, { weekday: 'long' })}.`, () => { old ? put('days', d, bare(old)) : del('days', d); const c = ideasFor(d); if (!c.some(x => sugKey(x) === k)) setIdeas(d, [...c.slice(0, n), o, ...c.slice(n)].slice(0, 6)); });
   },
   'use-trip': id => canSave() && setDay(S.date, S.trips[id].days.find(x => x.date === S.date).items, { name: 'Trip outfit', why: '' }),
@@ -722,7 +722,7 @@ const A = {
   untick: () => { const t = S.trips[S.tripId], old = { ...t.packed }; tripSave(t.id, {}, Object.fromEntries(Object.keys(old).map(k => [k, false]))); toast('Everything unticked.', () => tripSave(t.id, {}, old)); },
   'copy-list': () => { const t = S.trips[S.tripId]; copy([`Packing for ${t.dest}`, ...pieces(packIds(t, has)).map(i => '- ' + label(i)), ...(t.extras || []).map(e => `- ${e.name}${e.qty > 1 ? ' × ' + e.qty : ''}`)].join('\n'), 'Packing list copied.'); }
 };
-const toGrid = () => after(() => { const s = main.querySelector('.stick'), y = s && s.getBoundingClientRect().top; if (s && scrollY > 0 && y <= 60) scrollTo(0, main.querySelector('#grid').getBoundingClientRect().top + scrollY - s.offsetHeight - s.offsetTop * 0 - 70); main.querySelectorAll('.chips.scroll [aria-pressed=true]').forEach(c => { const p = c.parentNode; if (c.offsetLeft < p.scrollLeft || c.offsetLeft + c.offsetWidth > p.scrollLeft + p.clientWidth) p.scrollLeft = c.offsetLeft - 40; }); });
+const toGrid = () => after(() => { const s = main.querySelector('.stick'), y = s && s.getBoundingClientRect().top; if (s && page.scrollTop > 0 && y <= 60) page.scrollTo(0, main.querySelector('#grid').getBoundingClientRect().top + page.scrollTop - s.offsetHeight - s.offsetTop * 0 - 70); main.querySelectorAll('.chips.scroll [aria-pressed=true]').forEach(c => { const p = c.parentNode; if (c.offsetLeft < p.scrollLeft || c.offsetLeft + c.offsetWidth > p.scrollLeft + p.clientWidth) p.scrollLeft = c.offsetLeft - 40; }); });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
   if (!SURE[a]) return A[a]?.(b.dataset.id, b);
@@ -796,7 +796,7 @@ document.addEventListener('submit', e => { e.preventDefault(); if (e.target.data
 function route() {
   const h = location.hash.slice(1), was = S.view + S.tripId;
   if (h.startsWith('trip-')) { S.view = 'trip'; S.tripId = h.slice(5); } else { S.view = ['closet', 'trips', 'trash'].includes(h) ? h : 'today'; S.tripId = null; }
-  if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; scrollTo(0, 0); } render(); snap();
+  if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; page.scrollTo(0, 0); } render(); snap();
 }
 addEventListener('hashchange', () => { if (askEl.open) askEl.close(); route(); });
 const tick = () => { if (S.ready && today() !== S.day) render(); else autoWeather(); };

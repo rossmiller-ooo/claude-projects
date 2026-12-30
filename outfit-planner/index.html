@@ -11,14 +11,16 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<claude-header><b class="brand">Outfit planner</b></claude-header>
 <nav id="tabs" aria-label="Main">
   <a href="#today" data-tab="today">Today</a>
   <a href="#closet" data-tab="closet">Closet</a>
   <a href="#trips" data-tab="trips">Trips</a>
 </nav>
+<div id="page">
+<claude-header><b class="brand">Outfit planner</b></claude-header>
 <div id="queue" role="status" hidden></div>
 <main id="main"><p class="wait band">Opening your closet…</p></main>
+</div>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
 <dialog id="ask" aria-labelledby="askTitle"></dialog>
 <div id="toast" role="status" hidden></div>
