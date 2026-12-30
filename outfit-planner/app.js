@@ -596,7 +596,8 @@ function vShopping() {
   if (!buying(S.st)) S.st = S.shopSt; const worn = all().filter(i => stateOf(i) === 'replace').length, buy = S.st === 'shop';
   const { bar, chips } = !buy && (S.q || S.cat !== 'all' || S.f.warm.length + S.f.dress.length + S.f.color.length || worn > 9) ? findBar() : { bar: '', chips: '' };
   return `<section class="band tight ctop"><div class="in"><div class="row between"><h1>Shopping list</h1></div>
-  <div class="places" id="stRow" role="group" aria-label="Part of your shopping list">${[['shop', 'To buy', shopList().length], ['replace', 'Needs replacing', worn]].map(([k, v, c]) => `<button data-a="st" data-id="${k}" aria-pressed="${k === S.st}">${v} <span>${c}</span></button>`).join('')}</div>${buy ? '<button class="btn" data-a="opinion">Get an opinion</button><button class="btn go" data-a="wish-new">Add something new</button>' : ''}</div></section>
+  <div class="duo"><button class="btn" data-a="opinion"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4Z"/><circle cx="12" cy="13" r="3.300"/></svg>Get an opinion</button><button class="btn go" data-a="wish-new"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add something new</button></div>
+  <div class="places" id="stRow" role="group" aria-label="Part of your shopping list">${[['shop', 'To buy', shopList().length], ['replace', 'Needs replacing', worn]].map(([k, v, c]) => `<button data-a="st" data-id="${k}" aria-pressed="${k === S.st}">${v} <span>${c}</span></button>`).join('')}</div></div></section>
   ${bar}
   <section class="band tight"><div class="in">${chips}<div id="grid">${closetGrid()}</div></div></section>`;
 }
