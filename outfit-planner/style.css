@@ -121,3 +121,4 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weig
 
 .lay.wide{display:block}.lay.wide>.in{width:100%}
 .row>.btn{flex-shrink:0}.btn,#toast button{overflow-wrap:normal}#toast button{flex:none;white-space:nowrap}[data-f=extra] .btn{flex:none;white-space:nowrap}.dfoot .busy,.dfoot .note{flex:1 1 100%}
+.wpic{display:flex;gap:14px;align-items:center}.wpic img{width:112px;height:112px;object-fit:cover;border-radius:12px;flex:none}.wpic div{display:grid;gap:4px;justify-items:start}
