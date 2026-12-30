@@ -32,4 +32,4 @@ The artifact declares `db` (owner only), `assets` (photos) and `sample` (Claude,
 
 `.seed/` holds personal closet data and test scripts. It is ignored by git and should stay that way.
 
-The bottom bar has four tabs. Closet shows what can be worn or is on order. Shopping list has two parts: To buy, and Needs replacing, which is where a piece goes when its status says so.
+The bottom bar has four tabs. Closet shows what can be worn or is on order. Shopping list has two parts: To buy, and Needs replacing, which is where a piece goes when its status says so. Get an opinion takes a picture of something you might buy and says whether it works with the closet, with two or three outfits. It is kept only while the page is open, unless you add the piece to the list.
