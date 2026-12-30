@@ -43,12 +43,41 @@ function splitPrice(price, notes) {
   return { price: p > 0 ? p : null, notes: m ? n.replace(m[0], '').replace(/^[\s,;]+|[\s,;]+$/g, '').replace(/,\s*,/g, ',') : n };
 }
 // Drops notes that stop being true when a piece changes status: "due Jan 4", "too tight", "stained, replace".
-// Things to buy are pieces with the status "wish". A size may be written in their notes, as "size L" or "try M".
-const sizeIn = notes => /\b(?:size|try) (xxl|xl|xs|[sml]|\d{1,2}(?:\.5|x\d\d)?)\b/i.exec(notes || '')?.[1].toUpperCase() || '';
+// Things to buy are pieces with the status "wish".
+/* Sizes. Each kind of piece has its own scale, and trousers and dress shirts have a second measure, saved together as "32x30". */
+const steps = (a, b, by = 1) => Array.from({ length: Math.round((b - a) / by) + 1 }, (_, n) => String(a + n * by)), LETTERS = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'];
+const SUITS = steps(34, 52, 2).flatMap(n => ['S', 'R', 'L'].map(x => n + x)), LET = ['Letter sizes', LETTERS], ONE = ['Other', ['One size']];
+const SIZES = {
+  clothes: { groups: [LET] }, shirt: { groups: [LET, ['Collar, for dress shirts', steps(14, 18.5, .5)]], more: ['Sleeve', steps(30, 38)] }, jacket: { groups: [['Jacket sizes', SUITS], LET] },
+  pants: { groups: [['Waist', steps(26, 46)], LET], more: ['Length', steps(26, 38)] }, shorts: { groups: [['Waist', steps(26, 46)], LET] }, dress: { groups: [['Dress sizes', ['0', ...steps(2, 24, 2)]], LET] },
+  shoes: { groups: [['US sizes', steps(5, 16, .5)]] }, belt: { groups: [['Belt sizes', steps(28, 50, 2)], LET] }, hat: { groups: [ONE, ['Letter sizes', ['S', 'S/M', 'M', 'M/L', 'L', 'L/XL', 'XL']], ['Fitted', ['6 3/4', '6 7/8', '7', '7 1/8', '7 1/4', '7 3/8', '7 1/2', '7 5/8', '7 3/4', '7 7/8', '8']]] },
+  ring: { groups: [['Ring sizes', steps(4, 15, .5)]] }, other: { groups: [ONE, LET] }
+};
+function sizeKind(i) {
+  const n = String(i.name || '').toLowerCase(), suit = /blazer|\bsuits?\b|sport ?coat|tuxedo/.test(n);
+  return { shoes: 'shoes', bag: 'other', top: 'shirt', bottom: /\bshorts\b|skirt/.test(n) ? 'shorts' : 'pants', layer: suit ? 'jacket' : 'clothes', dress: suit ? 'jacket' : 'dress', accessory: /\bbelt/.test(n) ? 'belt' : /\b(hat|cap|beanie|fedora|beret)s?\b/.test(n) ? 'hat' : /\brings?\b/.test(n) ? 'ring' : 'other' }[i.cat] || 'clothes';
+}
+const LETTER = { 'extra small': 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', 'x-small': 'XS', 'x-large': 'XL', xsmall: 'XS', xlarge: 'XL', '2xl': 'XXL', 'xx-large': 'XXL', '2x': 'XXL', xxxl: '3XL', '3x': '3XL', med: 'M' };
+function normSize(v) { // one way to write each size, however it was typed
+  const t = clip(v, 30).replace(/^(us )?(size|sz)\.?\s+/i, '').trim(), l = t.toLowerCase(), m = l.match(/^w?(\d\d(?:\.5)?)\s*(?:x|×|\/|by|(?=l))\s*l?(\d\d)$/);
+  return LETTER[l] || (m ? `${m[1]}x${m[2]}` : /^(xxs|xs|s|m|l|xl|xxl|3xl)$/.test(l) || /^\d\d[srl]$/.test(l) ? l.toUpperCase() : /^\d{1,2}(\.\d)?$/.test(l) ? String(+l) : l === 'one size' || l === 'os' ? 'One size' : t);
+}
+function stepSize(i, size, by) { // the next size up or down on the same scale, or '' when it isn't on one
+  const [a, b] = String(size || '').split(/x(?=\d)/), g = SIZES[sizeKind(i)].groups.find(([, l]) => l.includes(a))?.[1], k = g === SUITS ? 3 : 1, to = g?.[g.indexOf(a) + by * k]; return to ? to + (b ? 'x' + b : '') : '';
+}
+// Sizes used to be written in the notes, as "size M", "try M", or a bare "32x30".
+const SIZENOTE = /(^|[\s,.;(])(?:size|try) (xxl|xl|xs|x-large|x-small|small|medium|large|[sml]|\d\dx\d\d|\d\d[srl]|\d{1,2}(?:\.5)?)(?![\w.]*\w|\s*\/|, then| more| pairs?| pieces?)(?: (?:on|visible on) (?:the |its )?[\w ]*(?:label|tag|shaft|tongue))?/i, BARESIZE = /(^|,\s*)(\d\dx\d\d)(?=\s*(?:,|$))/;
+const MANY = /(^|[,.;]\s*)(?:you )?(?:have|own) (two|three|four|five|six|\d{1,2})(?=\s*(?:[,.;]|$))/i, COUNT = { two: 2, three: 3, four: 4, five: 5, six: 6 };
+function sizeOut(i) { // moves a size or a quantity found in the notes to its own place
+  const q = !i.qty && String(i.notes || '').match(MANY); if (q) i = { ...i, qty: COUNT[q[2].toLowerCase()] || +q[2] || 1, notes: (i.notes.slice(0, q.index) + i.notes.slice(q.index + q[0].length)).replace(/^[\s,.;]+/, '') };
+  if (i.size) { const z = normSize(i.size); return z === i.size ? i : { ...i, size: z }; } if (!i.notes) return i; const n = String(i.notes), m = n.match(SIZENOTE) || n.match(BARESIZE), then = !m && /\btry (xxl|xl|xs|[sml]), then/i.exec(n); if (then) return { ...i, size: then[1].toUpperCase() }; if (!m) return i;
+  const left = (n.slice(0, m.index) + (/[\s(]/.test(m[1]) || m[1] ? m[1].replace(/[,;]/, '') : '') + n.slice(m.index + m[0].length)).replace(/\s*,\s*(?=[,.;]|$)/g, '').replace(/\.\s*\./g, '.').replace(/^[\s,.;]+/, '').replace(/\s{2,}/g, ' ').trim();
+  return { ...i, size: normSize(m[2]), notes: left };
+}
 const WHY = { small: 'Too small or tight', big: 'Too big', worn: 'Worn out', stain: 'Stained', torn: 'Torn or broken', style: 'Not my style now', other: 'Other' };
 const whyOf = i => i.why === 'other' ? i.whyText || WHY.other : WHY[i.why] || '';
 // Statuses that no longer exist (in the wash, doesn't fit, needs replacing) count as ready: a piece in the closet is one that gets worn.
-const fixState = i => ['wash', 'nofit', 'replace'].includes(i.state) ? { ...i, state: 'ready' } : i;
+const fixState = i => sizeOut(['wash', 'nofit', 'replace'].includes(i.state) ? { ...i, state: 'ready' } : i);
 const httpsUrl = u => { try { const x = new URL(String(u || '').trim().replace(/^http:/i, 'https:')); return x.protocol === 'https:' && x.hostname.includes('.') ? x.href : ''; } catch { return ''; } };
 // One thing found in a shop, checked before it is saved.
 function cleanFind(f) {
@@ -71,7 +100,7 @@ const FWORDS = { black: /\bblack\b/, gray: /\b(gr[ae]y|charcoal|silver|slate(?! 
 const famsOf = i => { const t = String(i.colorName || '').toLowerCase(), w = Object.keys(FWORDS).filter(k => FWORDS[k].test(t)); return w.length ? w : [family(i.color), ...(i.color2 && i.pattern !== 'solid' ? [family(i.color2)] : [])]; };
 const SYN = [[/50\d|jean|denim/i, 'jeans denim'], [/janoski|slip-on|sneaker/i, 'sneakers trainers'], [/cap\b|beanie|fedora/i, 'hat'], [/beanie/i, 'knit cap'], [/lace-up/i, 'dress shoes'], [/crew tee|pocket tee|flecked tee/i, 't-shirt']];
 const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pants', knit: 'jumper', tee: 't-shirt', shoes: 'footwear' };
-const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
+const searchText = i => norm([i.name, i.colorName, i.notes, i.size, CATS[i.cat], CATSYN[i.cat], STATE[i.state], WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
   const t = String(notes || '').toLowerCase();
   return /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'replace' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
@@ -84,10 +113,11 @@ function guessPattern(s) {
 function cleanItem(r) {
   const name = clip(r?.name, 80); if (!name) return null;
   const c = String(r.cat || r.category || '').toLowerCase();
+  const own = sizeOut({ size: normSize(r.size), notes: clip(r.notes, 300) }); r = { ...r, notes: own.notes };
   return {
     name, cat: CATS[c] && c !== 'top' ? c : (guessCat(c) !== 'top' && guessCat(c)) || guessCat(name) || 'top', colorName: clip(r.colorName, 40), color: colorHex(r.color, (r.colorName || name).split('/')[0]), color2: r.color2 || /\//.test(r.colorName || '') ? colorHex(r.color2, (r.colorName || '').split('/')[1]) : '', pattern: PATTERN[r.pattern] ? r.pattern : guessPattern(name + ' ' + (r.colorName || '')),
     warmth: level(r.warmth, [/light|cool|summer/, /medium|mid/, /warm|heavy|winter/], 2), dressiness: level(r.dressiness, [/casual/, /smart|business/, /dressy|formal/], 1),
-    state: ['nofit', 'replace'].includes(r.state) ? 'replace' : STATE[r.state] ? r.state : r.own === false ? 'wish' : guessState(r.notes), ...splitPrice(r.price, r.notes)
+    state: ['nofit', 'replace'].includes(r.state) ? 'replace' : STATE[r.state] ? r.state : r.own === false ? 'wish' : guessState(r.notes), ...splitPrice(r.price, r.notes), ...(own.size ? { size: own.size } : {}), ...(own.qty > 1 ? { qty: own.qty } : {})
   };
 }
 // Reads "name | category | color | warmth | dressiness | owned/want to buy | notes" lines. Returns null when the text isn't in that shape.
@@ -115,7 +145,7 @@ const sameItem = (a, b) => (a.state === 'wish') === (b.state === 'wish') && a.ca
 function catalog(items, note = () => '') {
   const key = new Map(), back = new Map();
   items.forEach((it, i) => { key.set(it.id, 'c' + (i + 1)); back.set('c' + (i + 1), it.id); });
-  const text = items.map(it => [key.get(it.id), it.name, it.cat, it.colorName || it.color, WARM[it.warmth], DRESS[it.dressiness], it.notes, note(it)].filter(Boolean).join(' | ')).join('\n');
+  const text = items.map(it => [key.get(it.id), it.name, it.cat, it.colorName || it.color, WARM[it.warmth], DRESS[it.dressiness], it.qty > 1 && `owns ${it.qty}`, it.notes, note(it)].filter(Boolean).join(' | ')).join('\n');
   return { text, key, ids: ks => [...new Set((Array.isArray(ks) ? ks : []).map(k => back.get(String(k).trim())).filter(Boolean))] };
 }
 // How many days a piece rests between wears before it is suggested again. Types not listed can be worn any day.
@@ -154,4 +184,4 @@ function faveChoices(faves, days, d, ready, resting, skip) {
   const near = new Set(Object.entries(days).filter(([k, v]) => k !== d && Math.abs(span(k, d)) <= 10 && v.items?.length).map(([, v]) => outfitKey(v.items)));
   return Object.values(faves).filter(f => f.items?.length > 1 && f.items.every(i => ready.has(i) && !resting(i)) && !near.has(outfitKey(f.items)) && !skip.has(outfitKey(f.items))).sort((a, b) => (a.seen || 0) - (b.seen || 0)).slice(0, 4);
 }
-if (typeof module !== 'undefined') module.exports = { outfitKey, uniqOutfits, faveChoices, famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, wearNotes, fixState, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
+if (typeof module !== 'undefined') module.exports = { SIZES, sizeKind, normSize, stepSize, sizeOut, outfitKey, uniqOutfits, faveChoices, famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, wearNotes, fixState, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
