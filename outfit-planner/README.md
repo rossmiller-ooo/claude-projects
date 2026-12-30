@@ -30,3 +30,5 @@ It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with
 The artifact declares `db` (owner only), `assets` (photos) and `sample` (Claude, with images and web search).
 
 `.seed/` holds personal closet data and test scripts. It is ignored by git and should stay that way.
+
+The bottom bar has four tabs. Closet shows what can be worn or is on order. Shopping list has two parts: To buy, and Needs replacing, which is where a piece goes when its status says so.
