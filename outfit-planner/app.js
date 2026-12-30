@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id), main = $('main'), dlg = $('dlg');
 const S = {
   view: 'today', tripId: null, date: iso(new Date()), day: iso(new Date()), occ: 'Everyday', plan: '', wx: {}, ideas: {},
   st: 'all', cat: 'all', f: { warm: [], dress: [], color: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
-  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, bin: 'all', sizes: {}, more: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
+  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, bin: 'all', sizes: {}, more: {}, pane: {}, past: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
 };
 let db, assets, sample, limits = {}, connected;
 
@@ -120,25 +120,25 @@ function shopFor(id, mode) {
     const before = shopLine; let free; shopLine = new Promise(r => free = r);
     try {
       await Promise.race([before, new Promise((_, no) => signal.addEventListener('abort', () => no({ code: 'cancelled' })))]);
-      const e = entry(id); if (!e) return; const i = e.item, why = e.want ? '' : whyOf(i), size = sizeOf(e), had = Object.values(e.got || {}).flatMap(g => g.list.map(f => f.name)).join('; ');
+      const e = entry(id); if (!e) return; const i = e.item, why = e.want ? '' : whyOf(i), size = sizeOf(e), had = [...Object.values(e.got || {}).flatMap(g => g.list), ...(e.no || [])].map(f => f.name).join('; '), shops = [...(e.got?.same?.list || []), ...(e.no || []).filter(f => f.k === 'same')].map(f => f.shop || siteOf(f.link)).filter(Boolean).join('; ');
       // Search terms can reach outside search engines, so these prompts hold the piece itself and nothing else about the closet.
       const about = `The piece: ${[i.name, /not chosen/.test(i.colorName) ? 'any color' : i.colorName || i.color, CATS[i.cat], PATTERN[i.pattern], WARM[i.warmth], DRESS[i.dressiness], i.price && 'cost ' + money(i.price)].filter(Boolean).join(', ')}.${why ? ` It needs replacing because: ${why}.${i.why === 'small' ? ' A larger size is wanted, so check that bigger sizes are offered.' : i.why === 'big' ? ' A smaller size is wanted.' : ''}` : ''}${size ? ` Size wanted: ${size}.` : ''}`;
-      const tidy = l => (Array.isArray(l) ? l : []).map(cleanFind).filter(Boolean).slice(0, 3), save = got => saveEntry(id, { got });
+      const tidy = l => (Array.isArray(l) ? l : []).map(cleanFind).filter(Boolean).slice(0, 3), save = sets => addFinds(id, sets), none = msg => { throw { msg }; };
       if (mode === 'same') {
         step('Looking for the same one… this can take a minute.');
-        const r = await sample.json(`${e.want ? 'Find where to buy' : 'Find a replacement for'} a piece of clothing. ${about}\n${SHOPRULES}\nFirst look for the very same piece: same brand, model and color. Put up to 3 places that sell it in "same". If it is no longer sold, or not in that color, leave "same" empty and put 3 pieces that are close in look, feel and price in "similar". Reply with only JSON: {"same":[${FIND}],"similar":[]}`, { webSearch: true, signal });
-        const same = tidy(r?.same), similar = tidy(r?.similar); await save({ same: { list: same }, ...(similar.length ? { similar: { list: similar } } : {}) });
+        const r = await sample.json(`${e.want ? 'Find where to buy' : 'Find a replacement for'} a piece of clothing. ${about}\n${SHOPRULES}\nFirst look for the very same piece: same brand, model and color. Put up to 3 places that sell it in "same". If it is no longer sold, or not in that color, leave "same" empty and put 3 pieces that are close in look, feel and price in "similar". ${shops ? `Shops already seen, so leave these out: ${shops}. ` : ''}Reply with only JSON: {"same":[${FIND}],"similar":[]}`, { webSearch: true, signal });
+        const same = tidy(r?.same), similar = tidy(r?.similar); const n = await save({ same, ...(similar.length ? { similar } : {}) }); if (!same.length && similar.length) delete S.pane[id]; if (!n && shops) none('No other shops turned up.');
       } else if (mode === 'similar') {
         step('Looking for similar pieces… this can take a minute.');
         const list = tidy((await sample.json(`Find 3 alternatives to a piece of clothing, close to it in look, feel and price, from different brands. ${about}\n${SHOPRULES}${had ? `\nAlready seen, so leave these out: ${had}.` : ''}\nReply with only JSON: {"finds":[${FIND}]}`, { webSearch: true, signal }))?.finds);
-        if (!list.length) throw { msg: 'Nothing similar turned up. Try again, or try the wand for something new.' }; await save({ similar: { list } });
+        if (!list.length) none('Nothing similar turned up. Try again, or look in New ideas.'); if (!await save({ similar: list })) none('Nothing turned up that you haven’t already seen.');
       } else {
         step('Thinking about what would suit your closet…');
         const ideas = await sample.json(`Someone is ${e.want ? 'thinking of buying' : 'replacing'} a piece of clothing and wants a different idea, not the same again. ${about}${had ? ` Already seen: ${had}.` : ''}\nTheir style notes: ${style() || 'none'}\nTheir closet:\n${catalog(wearable()).text}\n\nThink of 3 different pieces to buy that would do the same job, go with what they own and add something they don't have. Reply with only JSON: {"ideas":[{"look":"a generic description to search shops for, with no personal details","why":"under 15 words, naming what it goes with"}]}`, { signal, cache: false });
         const l = (ideas?.ideas || []).map(x => ({ look: clip(x?.look, 120), why: clip(x?.why, 160) })).filter(x => x.look).slice(0, 3); if (!l.length) throw { code: 'invalid_json' };
         step('Finding those in shops… this can take a minute.');
         const r = await sample.json(`Find one real product for each of these ${l.length} descriptions.${size ? ` Size wanted: ${size}.` : ''}\n${l.map((x, n) => `${n + 1}. ${x.look}`).join('\n')}\n${SHOPRULES}\nReply with only JSON: {"finds":[{"n":1,${FIND.slice(1)}]}`, { webSearch: true, signal });
-        const list = tidy((Array.isArray(r?.finds) ? r.finds : []).map(f => ({ ...f, why: l[f?.n - 1]?.why || f?.why }))); if (!list.length) throw { msg: 'Nothing turned up in shops. Try again.' }; await save({ fresh: { list } });
+        const list = tidy((Array.isArray(r?.finds) ? r.finds : []).map(f => ({ ...f, why: l[f?.n - 1]?.why || f?.why }))); if (!list.length) none('Nothing turned up in shops. Try again.'); if (!await save({ fresh: list })) none('Nothing turned up that you haven’t already seen.');
       }
     } finally { before.then(free); }
   });
@@ -359,10 +359,10 @@ function replaceCard(i) {
   return `<div class="rep"><button class="tile" data-a="item" data-id="${i.id}"><span class="frame">${pic(i)}</span><span class="nm">${esc(label(i))}</span>${n ? `<small>${esc(n)}</small>` : ''}</button><select id="why-${i.id}" data-why="${i.id}" aria-label="Why ${esc(label(i))} needs replacing">${opt({ ...(i.why ? {} : { '': 'Why replace it?' }), ...WHY, ...(other ? { other: 'Other: ' + clip(i.whyText, 40) } : {}) }, i.why || '')}</select>
   ${b ? `<p class="small">${b.state === 'order' ? 'Replacement on order' : 'Replaced'}</p>` : S.shop[i.id] ? '<button class="btn" data-a="st" data-id="shop">On shopping list</button>' : `<button class="btn go" data-a="replace" data-id="${i.id}" aria-label="Replace ${esc(label(i))}">Replace</button>`}<button class="btn" data-a="closet-del" data-id="${i.id}" aria-label="Remove ${esc(label(i))} from closet">Remove from closet</button></div>`;
 }
-const SHOPT = { same: 'The same piece', similar: 'Similar', fresh: 'Something new' };
+const PANES = { same: 'The same', similar: 'Similar', fresh: 'New ideas' }, MAXFINDS = 12;
 const webFor = o => 'https://www.google.com/search?q=' + encodeURIComponent('buy ' + [/not chosen/.test(o.colorName) ? '' : o.colorName, o.name].filter(Boolean).join(' '));
 // The list holds pieces being replaced (kept in shop/) and things not owned yet (closet pieces with the status wish).
-const asWant = i => ({ id: i.id, want: true, item: i, size: i.size, got: i.got, at: i.at });
+const asWant = i => ({ id: i.id, want: true, item: i, size: i.size, got: i.got, no: i.no, at: i.at });
 const entry = id => S.shop[id] || (S.items[id]?.state === 'wish' ? asWant(S.items[id]) : null), saveEntry = (id, d) => S.shop[id] ? patch('shop', id, d) : patch('items', id, d);
 const shopList = () => [...Object.values(S.shop), ...all().filter(i => i.state === 'wish' && !S.shop[i.id]).map(asWant)].sort((a, b) => !!a.want - !!b.want || (b.at || 0) - (a.at || 0) || label(a.item).localeCompare(label(b.item)));
 const sizeOf = e => (S.sizes[e.id] ?? e.size ?? (e.want ? sizeIn(e.item.notes) : '')).trim();
@@ -373,20 +373,52 @@ function duetOrder(id, k, n) {
   return ['Please order this for me:', '', `Item: ${o.name}`, any ? 'Color: ask me' : `Color: ${col}`, `Size: ${size || 'ask me'}${old ? `. ${old}` : ''}`, 'Quantity: 1', f?.shop && `Shop: ${f.shop}`, o.link ? `Link: ${o.link}` : 'Link: none saved. Look at the maker’s own shop first.', o.price && `Price I saw: ${money(o.price)}`, '',
     'Before you pay, check that it is the right item, color and size and in stock, then show me the total with shipping and the return policy and wait for my OK. If it is sold out or costs more than the price above, ask me before choosing anything else.'].filter(x => x || x === '').join('\n');
 }
-const duetBtn = (id, n, name) => `<button class="btn duet" data-a="duet" data-id="${id}" data-n="${n}" aria-label="Order ${esc(name)} with Duet">Order with Duet</button>`;
+const siteOf = u => httpsUrl(u) ? new URL(u).hostname.replace(/^www\./, '') : '';
+const findKey = (k, f) => (f.link || (k === 'same' ? f.shop + '|' : '') + f.name).toLowerCase();
+const paneOf = e => { const n = k => e.got?.[k]?.list.length; return S.pane[e.id] || (n('same') || e.want && !n('similar') && !n('fresh') ? 'same' : n('similar') ? 'similar' : n('fresh') ? 'fresh' : 'same'); };
+// Adds what a search found to what is already there. Anything passed on stays away.
+async function addFinds(id, sets) {
+  const e = entry(id); if (!e) return 0; const got = { ...e.got }, no = new Set((e.no || []).map(f => findKey(f.k, f))); let added = 0;
+  for (const k in sets) {
+    const list = [...(got[k]?.list || [])];
+    for (const f of sets[k]) { const at = list.findIndex(o => findKey(k, o) === findKey(k, f)); if (at >= 0) list[at] = { ...list[at], price: f.price ?? list[at].price }; else if (!no.has(findKey(k, f))) { list.push(f); added++; } }
+    got[k] = { list };
+  }
+  await saveEntry(id, { got }); return added;
+}
+function passOn(id, k, which) { // which: one place in the list, or null for all of them
+  const e = entry(id), list = e?.got?.[k]?.list || [], gone = list.map((f, n) => ({ ...f, k, n })).filter(f => which === null || f.n === which); if (!gone.length) return;
+  S.pane[id] = k; S.past[id] = ''; saveEntry(id, { got: { ...e.got, [k]: { list: list.filter((f, n) => which !== null && n !== which) } }, no: [...(e.no || []), ...gone].slice(-40) });
+  toast(gone.length > 1 ? `${gone.length} suggestions cleared.` : `${gone[0].name} won’t be suggested again.`, () => unpass(id, k, gone.map(f => findKey(k, f))));
+}
+function unpass(id, k, keys) {
+  const e = entry(id); if (!e) return; const hit = f => f.k === k && keys.includes(findKey(k, f)), list = [...(e.got?.[k]?.list || [])];
+  for (const { k: _, n, ...f } of (e.no || []).filter(hit).sort((a, b) => a.n - b.n)) if (!list.some(o => findKey(k, o) === findKey(k, f))) list.splice(Math.min(n, list.length), 0, f);
+  saveEntry(id, { got: { ...e.got, [k]: { list } }, no: (e.no || []).filter(f => !hit(f)) });
+}
+function shopRow(e, can) {
+  const i = e.item, id = e.id, name = esc(label(i)), key = 'shop-' + id, got = e.got || {}, busy = S.jobs[key], open = !!S.more[id], pane = paneOf(e), count = k => got[k]?.list.length || 0, total = count('same') + count('similar') + count('fresh');
+  const sub = e.want ? [i.price && money(i.price), i.notes].filter(Boolean).join(', ') : whyOf(i), state = busy ? 'Looking…' : S.errs[key] ? 'The last search didn’t work' : total ? `${total} to look at` : '';
+  const head = `<div class="shead"><button class="sopen" data-a="shop-open" data-id="${id}" aria-expanded="${open}">${thumb(i)}<span><b>${name}</b>${sub ? `<span class="dim">${esc(sub)}</span>` : ''}${state ? `<span class="cnt">${state}</span>` : ''}</span></button>${can && !open ? `<button class="wand" data-a="shop-wand" data-id="${id}" aria-label="Recommend something new instead of ${name}" title="Recommend something new">${WAND}</button>` : ''}</div>`;
+  if (!open) return `<article class="panel">${head}</article>`;
+  const line = (title, more, n, x) => `<li><div><b>${esc(title)}</b>${more.map(t => t ? `<span class="dim">${esc(t)}</span>` : '').join('')}</div><button class="btn" data-a="buy" data-id="${id}" data-n="${n}" aria-label="Buy ${esc(title)}">Buy</button>${x ? `<button class="x" data-a="shop-pass" data-id="${id}" data-n="${n}" aria-label="Not for me: ${esc(title)}" title="Not for me">×</button>` : ''}</li>`;
+  const cost = (t, f) => t + (f.price ? `, ${money(f.price)}` : ''), list = got[pane]?.list || [];
+  const lines = (pane === 'same' && e.want ? line(cost(siteOf(i.link) || 'No shop saved', i), [siteOf(i.link) ? 'The link you saved' : ''], 'own:0') : '') + list.map((f, n) => pane === 'same' ? line(cost(f.shop || siteOf(f.link) || f.name, f), [f.shop || siteOf(f.link) ? f.name : '', f.why], `${pane}:${n}`, true) : line(cost(f.name, f), [[f.shop, f.why].filter(Boolean).join('. ')], `${pane}:${n}`, true)).join('');
+  const past = (e.no || []).filter(f => f.k === pane), showPast = S.past[id] === pane && past.length, full = list.length >= MAXFINDS;
+  const ask = { same: list.length ? 'Look for more shops' : e.want ? 'Find shops' : 'Find the same', similar: list.length ? 'Find more' : 'Find similar', fresh: list.length ? 'Find more' : 'Suggest something new' }[pane];
+  return `<article class="panel open">${head}
+    <div class="panes" role="group" aria-label="Kinds of options">${Object.keys(PANES).map(k => `<button data-a="shop-pane" data-id="${id}" data-n="${k}" aria-pressed="${k === pane}">${k === 'same' && e.want ? 'This one' : PANES[k]}${count(k) ? ` <span>${count(k)}</span>` : ''}</button>`).join('')}</div>
+    ${pane !== 'fresh' && got.same && !count('same') && !past.some(f => f.k === 'same') ? `<p class="dim">${e.want ? 'No shops turned up for this one.' : 'The same piece wasn’t found for sale.'}</p>` : ''}${lines ? `<ul>${lines}</ul>` : ''}
+    ${busyHtml(key)}${errHtml(key)}
+    <div class="row between">${busy ? '' : !can ? `<a class="btn" href="${esc(webFor(i))}" target="_blank" rel="noopener">Search the web</a>` : full ? '<p class="small dim">Clear a few to look for more.</p>' : `<button class="btn" data-a="shop-find" data-id="${id}" data-n="${pane}">${ask}</button>`}${list.length > 1 ? `<button class="link" data-a="shop-clear" data-id="${id}" data-n="${pane}">Clear all ${list.length}</button>` : ''}</div>
+    ${past.length ? `<div class="past"><button class="link" data-a="shop-past" data-id="${id}" data-n="${pane}" aria-expanded="${!!showPast}">${showPast ? 'Hide' : 'Show'} ${past.length} you passed on</button>${showPast ? `<ul>${past.map(f => `<li><div><b>${esc(f.name)}</b>${f.shop ? `<span class="dim">${esc(f.shop)}</span>` : ''}</div><button class="btn" data-a="shop-unpass" data-id="${id}" data-n="${esc(pane + ':' + findKey(pane, f))}" aria-label="Bring back ${esc(f.name)}">Bring back</button></li>`).join('')}</ul>` : ''}</div>` : ''}
+    <div class="sfoot"><label for="size-${id}">Size<input id="size-${id}" data-size="${id}" value="${esc(S.sizes[id] ?? sizeOf(e))}" maxlength="30" placeholder="${i.why === 'small' && !e.want ? 'One size up' : 'Any'}" autocomplete="off" enterkeyhint="done"></label>${e.want ? `<button class="link" data-a="item" data-id="${id}" aria-label="Edit ${name}">Edit</button>` : ''}<button class="link" data-a="shop-del" data-id="${id}" aria-label="Remove ${name} from the list">Remove</button></div></article>`;
+}
 function vShop() {
-  const l = shopList(), can = sample && limits.webSearch, priced = l.filter(e => e.want && e.item.price);
+  const l = shopList(), can = sample && limits.webSearch;
   if (!l.length) return '<p class="note">Nothing to shop for yet. Tap Replace on a piece in Needs replacing, or add something you want with Add clothes.</p>';
-  return `${priced.length ? `<p><b>${money(priced.reduce((s, e) => s + e.item.price, 0))}</b> for the ${priced.length} with saved prices</p>` : ''}<div class="shop">${l.map(e => {
-    const i = e.item, key = 'shop-' + e.id, got = e.got || {}, busy = S.jobs[key], more = S.more[e.id] ?? !e.want, none = got.same && !got.same.list.length;
-    const find = (f, k, n) => `<li><div><b>${esc(f.name)}</b>${f.price ? ` ${money(f.price)}` : ''}${f.why ? `<p class="dim">${esc(f.why)}</p>` : ''}</div><div class="row"><a class="btn" href="${esc(f.link || webFor(f))}" target="_blank" rel="noopener">${f.link ? `See it at ${esc(f.shop || f.link.split('/')[2].replace(/^www\./, ''))}` : 'Search for it'}</a><button class="btn" data-a="shop-buy" data-id="${e.id}" data-n="${k}:${n}" aria-label="I ordered ${esc(f.name)}">I ordered it</button>${duetBtn(e.id, `${k}:${n}`, f.name)}</div></li>`;
-    const sec = k => got[k]?.list.length ? `<section><h3>${k === 'same' && e.want ? 'Where to buy it' : SHOPT[k]}</h3><ul>${got[k].list.map((f, n) => find(f, k, n)).join('')}</ul></section>` : '';
-    const mine = e.want ? `<div class="row"><a class="btn" href="${esc(httpsUrl(i.link) || webFor(i))}" target="_blank" rel="noopener">${httpsUrl(i.link) ? `See it at ${esc(httpsUrl(i.link).split('/')[2].replace(/^www\./, ''))}` : 'Search for it'}</a><button class="btn" data-a="shop-buy" data-id="${e.id}" data-n="own:0" aria-label="I ordered ${esc(label(i))}">I ordered it</button>${duetBtn(e.id, 'own:0', label(i))}</div>` : '';
-    return `<article class="panel"><div class="shead">${thumb(i)}<div><h2>${e.want ? `<button class="name" data-a="item" data-id="${e.id}">${esc(label(i))}</button>` : esc(label(i))}</h2>${e.want && (i.price || i.notes) ? `<p class="dim">${esc([i.price && money(i.price), i.notes].filter(Boolean).join(', '))}</p>` : ''}${!e.want && whyOf(i) ? `<p class="dim">${esc(whyOf(i))}</p>` : ''}</div>${can ? `<button class="wand" data-a="shop-find" data-id="${e.id}" data-n="fresh" aria-label="Recommend something new instead of ${esc(label(i))}" title="Recommend something new" ${busy ? 'disabled' : ''}>${WAND}</button>` : ''}</div>
-    ${mine}${busyHtml(key)}${errHtml(key)}${none ? '<p>The same piece wasn’t found for sale.</p>' : ''}${['fresh', 'same', 'similar'].map(sec).join('')}
-    ${more ? `<label class="size" for="size-${e.id}">Size to look for<input id="size-${e.id}" data-size="${e.id}" value="${esc(S.sizes[e.id] ?? sizeOf(e))}" maxlength="30" placeholder="${i.why === 'small' ? 'One size up' : 'Any'}" autocomplete="off" enterkeyhint="done"></label>` : ''}
-    <div class="row">${!more ? `<button class="btn" data-a="shop-more" data-id="${e.id}" aria-label="More ways to shop for ${esc(label(i))}">More options</button>` : can ? `<button class="btn" data-a="shop-find" data-id="${e.id}" data-n="same" ${busy ? 'disabled' : ''}>${got.same ? 'Look again for the same' : 'Find the same'}</button><button class="btn" data-a="shop-find" data-id="${e.id}" data-n="similar" ${busy ? 'disabled' : ''}>${got.similar ? 'More like it' : 'Find similar'}</button>` : `<a class="btn" href="${esc(webFor(i))}" target="_blank" rel="noopener">Search the web</a>`}<button class="btn" data-a="shop-del" data-id="${e.id}" aria-label="Remove ${esc(label(i))} from the list">Remove from list</button></div></article>`;
-  }).join('')}</div><p class="small dim">Prices and stock come from a web search and can be out of date. Check the shop’s page before you buy.</p>`;
+  const group = (title, g) => { const sum = g.reduce((n, e) => n + (e.want && e.item.price || 0), 0); return g.length ? `<section class="sgroup"><div class="row between"><h2>${title}</h2>${sum ? `<p class="dim">${money(sum)} for the ${g.filter(e => e.item.price).length} with prices</p>` : ''}</div><div class="shop">${g.map(e => shopRow(e, can)).join('')}</div></section>` : ''; };
+  return group('Replacing', l.filter(e => !e.want)) + group('Want to buy', l.filter(e => e.want)) + '<p class="small dim">Prices and stock come from a web search and can be out of date. Check the shop’s page before you buy.</p>';
 }
 function closetGrid() {
   if (S.st === 'shop') return vShop();
@@ -527,6 +559,11 @@ const DLG = {
     if (!fullOutfit(l)) return headD('See it on me') + '<p class="note">This outfit has changed. Close this and open it again.</p>';
     return headD(o.name || 'See it on me') + `<div class="box"><div class="stage">${figure(l, look)}</div><p>${l.map(i => esc(label(i))).join('; ')}</p>${un.length ? `<p class="small dim">Not in the drawing: ${un.map(i => esc(label(i))).join(', ')}.</p>` : ''}<button type="button" class="btn fold" data-a="look-open" aria-expanded="${!!S.lookOpen}">Make it look more like me</button>${S.lookOpen ? `${ch('hair', LOOKS.hair, 'Hair')}${ch('tone', LOOKS.tone, 'Hair color')}${ch('beard', LOOKS.tone, 'Beard color')}${ch('glasses', LOOKS.glasses, 'Glasses')}${ch('skin', LOOKS.skin, 'Skin')}` : ''}</div>`;
   },
+  buy: ({ id, n }) => {
+    const e = entry(id), [k, at] = n.split(':'), f = k === 'own' ? null : e?.got?.[k]?.list[at]; if (!e || (!f && k !== 'own')) return headD('Buy') + '<div class="box"><p>This is no longer on your list.</p></div>';
+    const i = e.item, name = f ? f.name : label(i), link = httpsUrl(f ? f.link : i.link), price = f ? f.price : i.price, shop = f?.shop || siteOf(link), size = sizeOf(e);
+    return headD(name) + `<div class="box buy"><p>${esc([shop, price && money(price), size && 'size ' + size].filter(Boolean).join(', ')) || 'No shop or price saved.'}</p><a class="btn go" href="${esc(link || webFor(f || i))}" target="_blank" rel="noopener">${link ? `Open ${esc(shop)}` : 'Search for it'}</a><button class="btn" data-a="duet" data-id="${id}" data-n="${n}">Order with Duet</button><button class="btn" data-a="shop-buy" data-id="${id}" data-n="${n}">I’ve ordered it</button><p class="small dim">Tap “I’ve ordered it” once it’s bought, and it moves to On order.</p></div>`;
+  },
   duet: ({ id, n }) => headD('Order with Duet') + `<div class="box"><p>Check the order, then paste it into Duet. Duet should ask you before it pays.</p><label for="duetText">Message for Duet<textarea id="duetText" rows="13">${esc(duetOrder(id, ...n.split(':')))}</textarea></label><div class="dfoot"><a class="btn go" href="https://claude.ai/duet" target="_blank" rel="noopener" data-a="duet-go">Copy and open Duet</a><button type="button" class="btn" data-a="duet-copy">Just copy</button></div><p class="small dim">Once it’s ordered, come back and tap I ordered it.</p></div>`,
   paste: () => headD('Paste a list') + `<form data-f="paste"><p>To bring in what Duet knows, send it this message, then paste its answer below. Any other list works too.</p><div class="note small" id="duetMsg" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(DUET)}</div><div><button type="button" class="btn" data-a="copy-duet">Copy message for Duet</button></div><label for="pText">Your list<textarea id="pText" rows="8" required placeholder="Navy linen shirt | top | navy | light | smart | owned"></textarea></label><div class="dfoot">${busyHtml('paste')}${errHtml('paste')}<button class="btn go" ${S.jobs.paste ? 'disabled' : ''}>Add these clothes</button></div></form>`,
   wx: () => {
@@ -629,14 +666,20 @@ const A = {
     const { photo, link, due, state, at, replaces, ...item } = bare(S.items[id]); put('shop', id, { item, size: '', at: Date.now(), got: {} });
     toast(`${label(item)} added to your shopping list.`, () => { S.jobs['shop-' + id]?.ctl.abort(); del('shop', id); }); if (sample && limits.webSearch) shopFor(id, 'same');
   },
-  'shop-find': (id, b) => canSave() && shopFor(id, b.dataset.n),
-  'shop-more': id => { S.more[id] = true; render(); },
-  'shop-del': async id => { if (!canSave()) return; S.jobs['shop-' + id]?.ctl.abort(); if (!S.shop[id]) return removeItem(id); const old = S.shop[id], undo = await toBin('shop', id); if (undo) toast(`${label(old.item)} moved from your shopping list to the trash.`, undo); },
+  'shop-find': (id, b) => { if (!canSave()) return; S.pane[id] = b.dataset.n; shopFor(id, b.dataset.n); },
+  'shop-open': id => { S.more[id] = !S.more[id]; render(); },
+  'shop-pane': (id, b) => { S.pane[id] = b.dataset.n; if (!S.jobs['shop-' + id]) delete S.errs['shop-' + id]; render(); },
+  'shop-wand': id => { S.more[id] = true; S.pane[id] = 'fresh'; after(() => main.querySelector(`[data-a=shop-pane][data-id="${id}"][data-n=fresh]`)?.focus({ preventScroll: true })); if (!entry(id)?.got?.fresh?.list.length && canSave()) shopFor(id, 'fresh'); },
+  'shop-pass': (id, b) => { const [k, n] = b.dataset.n.split(':'); if (canSave()) passOn(id, k, +n); }, 'shop-clear': (id, b) => canSave() && passOn(id, b.dataset.n, null),
+  'shop-past': (id, b) => { S.past[id] = S.past[id] === b.dataset.n ? '' : b.dataset.n; render(); },
+  'shop-unpass': (id, b) => { const n = b.dataset.n, at = n.indexOf(':'); if (canSave()) unpass(id, n.slice(0, at), [n.slice(at + 1)]); },
+  buy: (id, b) => openDlg('buy', { id, n: b.dataset.n }),
+  'shop-del': async id => { if (!canSave()) return; S.jobs['shop-' + id]?.ctl.abort(); delete S.more[id]; if (!S.shop[id]) return removeItem(id); const old = S.shop[id], undo = await toBin('shop', id); if (undo) toast(`${label(old.item)} moved from your shopping list to the trash.`, undo); },
   bin: id => { S.bin = id; S.sure = false; render(); }, 'bin-del': id => canSave() && purge([S.trash[id]]),
   'bin-empty': () => { if (!canSave()) return; if (!S.sure) { S.sure = true; render(); return setTimeout(() => { S.sure = false; render(); }, 5000); } S.sure = false; purge(Object.values(S.trash).filter(t => S.bin === 'all' || placeOf(t) === S.bin)); },
   restore: async id => { if (!canSave()) return; const t = S.trash[id]; if (t && await restore(id)) toast(`${binName(t)} is back in ${{ closet: 'your closet', shop: 'your shopping list', trips: 'your trips', days: 'your week', photo: 'your closet' }[placeOf(t)]}.`); },
   'shop-buy': async (id, b) => {
-    if (!canSave()) return; const E = entry(id); if (!E) return; const [k, n] = b.dataset.n.split(':'), f = E.got?.[k]?.list[n], i = E.item, nid = uid(); if (!f && k !== 'own') return;
+    if (!canSave()) return; const E = entry(id); if (!E) return; const [k, n] = b.dataset.n.split(':'), f = E.got?.[k]?.list[n], i = E.item, nid = uid(); if (!f && k !== 'own') return; if (S.dlg) closeDlg();
     S.jobs['shop-' + id]?.ctl.abort();
     if (E.want && ['own', 'same'].includes(k)) { // the very thing on the list: it just moves to On order
       const old = { state: 'wish', notes: i.notes || '', price: i.price ?? null, link: i.link || '' }; patch('items', id, { state: 'order', due: '', notes: arrived(i.notes, 'wish'), ...(f ? { price: f.price ?? i.price ?? null, link: f.link || i.link || '' } : {}) });
