@@ -5,6 +5,8 @@
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}html,body{height:100%;overflow:hidden}
+/* --cut is how much of the page's foot the app around it hides (see app.js), so the bar stays in sight. */
+body{position:fixed;inset:0;height:auto;bottom:var(--cut,0px)}#sight{position:fixed;inset:0;visibility:hidden;pointer-events:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-wrap:anywhere;display:flex;flex-direction:column}
 h1,h2,h3,.brand{font-family:Gabarito,Figtree,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
 h1{font-size:clamp(32px,7vw,46px)}h2{font-size:24px}h3{font-size:19px}p{margin:0;max-width:65ch}
@@ -91,10 +93,10 @@ input[type=checkbox]{width:24px;height:24px;accent-color:var(--hot);margin:0;fle
 .dayrow{display:grid;gap:10px;padding:16px 0;border-top:1px solid var(--line)}
 .strip{display:flex;gap:8px;flex-wrap:wrap}.strip button{border:0;padding:0;cursor:pointer;width:68px;height:68px}
 /* dialog */
-dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:min(640px,100vw);max-width:none;max-height:min(92dvh,calc(var(--vh,100dvh)*.94));border-radius:22px;overflow:auto;overscroll-behavior:contain}
+dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:min(640px,100vw);max-width:none;max-height:min(92dvh,calc((var(--vh,100dvh) - var(--cut,0px))*.94));border-radius:22px;overflow:auto;overscroll-behavior:contain}
 #ask .box{padding-top:22px}#ask .row{flex-wrap:nowrap}#ask .row .btn{flex:1}
 dialog::backdrop{background:#1c0a1fb3}
-@media(max-width:640px){dialog{margin:auto 0 var(--kb,0px);width:100%;border-radius:22px 22px 0 0}}
+@media(max-width:640px){dialog{margin:auto 0 max(var(--kb,0px),var(--cut,0px));width:100%;border-radius:22px 22px 0 0}}
 dialog form,dialog .box{padding:0 18px calc(20px + env(safe-area-inset-bottom,0px));display:grid;gap:16px}
 .dhead{position:sticky;top:0;z-index:2;background:var(--bg);display:flex;align-items:center;justify-content:space-between;padding:12px 8px 10px 18px}
 .dfoot{position:sticky;bottom:0;background:var(--bg);padding-block:10px;display:flex;gap:10px;flex-wrap:wrap}
@@ -111,7 +113,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weig
 .past{margin-top:-10px}.past .link{padding-inline:0;font-size:14px;color:var(--dim)}.sfoot{display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:6px}.sfoot label{display:flex;align-items:center;gap:10px;flex:1;min-width:0}.sfoot input{flex:1;width:0;min-width:0;max-width:150px;min-height:44px;padding-block:6px}.buy{gap:10px!important}.size{grid-template-columns:auto 1fr;align-items:center;gap:12px}
 .looks{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.looks .hero{margin:0;flex:1 1 0;min-width:0}.real{flex:1 1 0;min-width:0;max-width:200px;padding:0;border:0;background:var(--soft);border-radius:14px;overflow:hidden;aspect-ratio:1;cursor:zoom-in}.real img{width:100%;height:100%;object-fit:cover;display:block}.looks.big .real{flex:1 0 100%;max-width:none;aspect-ratio:auto;cursor:zoom-out}.looks.big .real img{height:auto;max-height:70vh;object-fit:contain}
 .hero{max-width:200px;margin:0 auto;width:100%}.hero .pic{background:var(--sky)}
-#toast{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(76px + max(12px,env(safe-area-inset-bottom,0px)));margin:auto;max-width:480px;background:var(--deep);color:#fff;border-radius:14px;padding:8px 8px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px;border:1px solid #ffffff40}
+#toast{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(76px + var(--cut,0px) + max(12px,env(safe-area-inset-bottom,0px)));margin:auto;max-width:480px;background:var(--deep);color:#fff;border-radius:14px;padding:8px 8px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px;border:1px solid #ffffff40}
 #toast.indlg{position:sticky;z-index:3;inset:auto;top:72px;margin:0 16px 12px;max-width:none}
 #toast button{color:#ff9f8c;background:none;border:0;min-height:44px;padding:0 12px;font-weight:600;cursor:pointer}
 #queue{background:var(--deep);color:#fff;padding:10px max(5vw,16px);border-top:1px solid #ffffff26}

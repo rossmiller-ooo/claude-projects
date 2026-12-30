@@ -696,6 +696,13 @@ function closeDlg() { const from = S.dlg?.from; if (S.dlg?.name === 'paste') S.j
 dlg.addEventListener('cancel', e => { e.preventDefault(); closeDlg(); });
 let downOut = false; dlg.addEventListener('pointerdown', e => downOut = e.target === dlg);
 dlg.addEventListener('click', e => { if (e.target === dlg && downOut && ['pick', 'add', 'filters', 'types'].includes(S.dlg?.name)) closeDlg(); });
+// The app that shows this page can give it more height than the screen has room for, which would hide the bar at the foot. So measure what can really be seen.
+let sightT = 0; const sight = $('sight'), eye = new IntersectionObserver(l => {
+  const { boundingClientRect: b, intersectionRect: v } = l.at(-1), low = Math.round(b.bottom - v.bottom), cut = v.height > 200 && low > 1 ? low : 0, root = document.documentElement; // nearly nothing in sight means the page is hidden, not cut off
+  if (v.height > 200 && root.style.getPropertyValue('--cut') !== cut + 'px') root.style.setProperty('--cut', cut + 'px');
+}, { threshold: Array.from({ length: 201 }, (_, i) => i / 200) });
+const lookAgain = () => { eye.unobserve(sight); eye.observe(sight); }, resight = () => { lookAgain(); clearTimeout(sightT); sightT = setTimeout(() => { scrollTo(0, 0); lookAgain(); }, 400); };
+eye.observe(sight); for (const e of ['resize', 'orientationchange', 'pageshow', 'focus', 'touchend']) addEventListener(e, resight, { passive: true }); document.addEventListener('visibilitychange', resight); document.addEventListener('focusout', resight);
 const vv = window.visualViewport, fitDlg = () => { const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop); dlg.style.setProperty('--kb', (kb > 60 ? kb : 0) + 'px'); dlg.style.setProperty('--vh', vv.height + 'px'); };
 if (vv) { vv.addEventListener('resize', fitDlg); vv.addEventListener('scroll', fitDlg); fitDlg(); }
 
