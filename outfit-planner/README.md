@@ -21,7 +21,8 @@ It runs as a Claude artifact. Clothes, outfits, trips and photos are stored with
 | --- | --- |
 | `items/{id}` | one piece of clothing |
 | `days/{date}` | the outfit chosen for a day |
-| `ideas/{date}` | suggested outfits for a day |
+| `ideas/{date}` | suggested outfits for a day; `past` holds the ones that were replaced |
+| `faves/{key}` | starred outfits, keyed by their pieces. Half the time a new set of ideas brings one back |
 | `shop/{id}` | shopping list: a piece to replace and what was found |
 | `trash/{id}` | anything deleted, kept until the donation bin is emptied |
 | `trips/{id}` | dates, daily outfits, extras and what is packed |

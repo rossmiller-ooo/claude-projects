@@ -3,13 +3,13 @@ const $ = id => document.getElementById(id), main = $('main'), page = $('page'),
 const S = {
   view: 'today', tripId: null, date: iso(new Date()), day: iso(new Date()), occ: 'Everyday', plan: '', wx: {}, ideas: {},
   st: 'all', shopSt: 'shop', cat: 'all', f: { warm: [], dress: [], color: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
-  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, bin: 'all', sizes: {}, more: {}, pane: {}, past: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
+  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, faves: {}, hist: 'days', histN: 14, histOpen: {}, bin: 'all', sizes: {}, more: {}, pane: {}, past: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
 };
 let db, assets, sample, limits = {}, connected;
 
 /* ---------- storage ---------- */
 // Changes show at once and are written in the background: in order per document, a few at a time, retried, and rolled back if they fail.
-const chains = {}, server = { items: {}, days: {}, trips: {}, prefs: {}, ideas: {}, shop: {}, trash: {} }, waiting = []; let active = 0, ops = [];
+const chains = {}, server = { items: {}, days: {}, trips: {}, prefs: {}, ideas: {}, shop: {}, trash: {}, faves: {} }, waiting = []; let active = 0, ops = [];
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function slot(fn) { while (active >= 4) await new Promise(r => waiting.push(r)); active++; try { return await fn(); } finally { active--; waiting.shift()?.(); } }
 function write(path, op, data) {
@@ -34,11 +34,11 @@ const del = (kind, id) => change(kind, id, 'delete');
 
 function subscribe() {
   const got = new Set(), t = setTimeout(() => { S.late = true; render(); }, 10000);
-  for (const k of ['items', 'days', 'trips', 'prefs', 'ideas', 'shop', 'trash']) db.collection(k).onSnapshot(snap => {
+  for (const k of ['items', 'days', 'trips', 'prefs', 'ideas', 'shop', 'trash', 'faves']) db.collection(k).onSnapshot(snap => {
     const m = {}; for (const d of snap.docs) m[d.id] = { ...d.data(), id: d.id };
     server[k] = m; rebuild(k);
     if (!snap.metadata.fromCache) got.add(k);
-    if (got.size === 7 && !S.ready) { S.ready = true; S.late = false; clearTimeout(t); }
+    if (got.size === 8 && !S.ready) { S.ready = true; S.late = false; clearTimeout(t); }
     render();
   }, () => { clearTimeout(t); S.late = true; render(); });
 }
@@ -184,7 +184,8 @@ const RULES = `Rules for outfits:
 let touched = 0; for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, () => touched = Date.now(), { passive: true, capture: true });
 const typing = e => !!e?.matches?.('textarea, input:not([type=checkbox]):not([type=color]):not([type=file])');
 const sugKey = o => o.k || o.name, ideasFor = d => (S.ideas[d]?.list || []).filter(o => o.items?.length && o.items.every(has));
-const setIdeas = (d, list) => put('ideas', d, { list });
+// `past` keeps what was offered for a day and then replaced, so the day can be looked back on.
+const setIdeas = (d, list, gone = []) => put('ideas', d, { list, past: uniqOutfits([...gone.filter(o => o?.items?.length).map(o => ({ k: sugKey(o) || uid(), name: o.name || 'Outfit', why: o.why || '', items: o.items })), ...(S.ideas[d]?.past || [])]).slice(0, 40) });
 async function suggest() {
   const began = Date.now(), d = S.date, list = wearable(), old = ideasFor(d), occ = S.occ, plan = clip(S.plan, 400);
   const ok = await work('suggest-' + d, 'Putting outfits together…', async (signal, step) => {
@@ -192,7 +193,9 @@ async function suggest() {
     step('Putting outfits together… this can take up to a minute.');
     const c = catalog(list, wearNotes(S.days, S.trips, d)), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
     const recent = Object.entries(S.days).filter(([k]) => k !== d && Math.abs(span(k, d)) <= 10).map(([k, v]) => `${k}: ${names(v.items || [])}`).filter(l => !l.endsWith(': ')).join('\n');
-    const avoid = old.map(o => names(o.items)).join('\n');
+    const had = [...old, ...(S.ideas[d]?.past || []).slice(0, 12)], avoid = had.map(o => names(o.items)).join('\n');
+    const note = wearNotes(S.days, S.trips, d), choices = Math.random() < FAVEODDS ? faveChoices(S.faves, S.days, d, new Set(list.map(i => i.id)), i => note(S.items[i]).includes('give it a rest'), new Set([...had, S.days[d]].filter(Boolean).map(o => outfitKey(o.items)))) : [];
+    const loved = Object.values(S.faves).filter(f => f.items?.every(has)).slice(-8).map(f => names(f.items)).filter(x => x.includes('+'));
     const r = await sample.json(`Suggest three different outfits from this person's own closet for ${fmt(d)}.
 Plan: ${occ}${plan ? '. ' + plan : ''}
 Weather: ${wxText(wxFor(d))}
@@ -206,11 +209,12 @@ ${c.text}
 
 Worn or planned nearby:
 ${recent || 'none'}
-${avoid ? 'Already suggested, so do something else:\n' + avoid + '\n' : ''}
-Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"why":"one short sentence on why it suits the day"}]`, { signal, cache: false });
-    const out = (Array.isArray(r) ? r : r?.outfits || []).map(o => ({ k: uid(), name: clip(o?.name, 50) || 'Outfit', why: clip(o?.why, 240), items: c.ids(o?.items).filter(has) })).filter(o => o.items.length > 1).slice(0, 3);
+${avoid ? 'Already suggested, so do something else:\n' + avoid + '\n' : ''}${choices.length ? `Favorites of theirs to bring back. Make one of the three exactly one of these, whichever suits the weather and plan best, and give its key as "fav". If none suits, leave them all out:\n${choices.map((f, n) => `f${n + 1}: ${f.name} = ${names(f.items)}`).join('\n')}\n` : loved.length ? `Outfits they love, as a guide to their taste. Don't repeat them this time:\n${loved.join('\n')}\n` : ''}
+Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"why":"one short sentence on why it suits the day"${choices.length ? ',"fav":""' : ''}}]`, { signal, cache: false });
+    const back = o => choices[/^f[1-4]$/.test(o?.fav) ? o.fav[1] - 1 : -1]; // a favorite comes back exactly as it was saved
+    const out = (Array.isArray(r) ? r : r?.outfits || []).map(o => ({ k: uid(), name: back(o)?.name || clip(o?.name, 50) || 'Outfit', why: clip(o?.why, 240), items: back(o)?.items || c.ids(o?.items).filter(has) })).filter(o => o.items.length > 1).slice(0, 3);
     if (!out.length) throw { msg: list.length < 4 ? 'There are too few pieces ready to make an outfit. Add more clothes first.' : 'No complete outfit came back. Try again, or change the plan.' };
-    setIdeas(d, out);
+    setIdeas(d, uniqOutfits(out), old); for (const o of out) { const k = outfitKey(o.items); if (S.faves[k]) patch('faves', k, { seen: Date.now() }); }
   });
   if (ok && S.view === 'today' && S.date === d && !S.dlg && touched <= began && !typing(document.activeElement)) after(() => { const s = main.querySelector('.sugs'); if (s) { s.scrollLeft = 0; s.focus({ preventScroll: true }); s.scrollIntoView({ block: 'start' }); } });
 }
@@ -400,14 +404,35 @@ const HERO = [{ name: 'jacket', cat: 'layer', color: '#33416e' }, { name: 'tee',
 const emptyCloset = () => `<section class="lay wide"><div class="in"><h1>Fill your closet first</h1><p>Add photos and Claude sorts them into separate pieces. Or paste the list Duet writes for you. You can do both: photos attach to pieces already on the list.</p><div class="row"><button class="btn go" data-a="photos">Add photos</button><button class="btn on-sky" data-a="paste">Paste a list</button><button class="btn on-sky" data-a="new-item">Add one by hand</button></div><div class="pieces" aria-hidden="true">${HERO.map((h, i) => `<span class="piece ${i < 4 ? 'big' : ''}">${pic(h)}</span>`).join('')}</div></div></section>`;
 
 const binLink = () => { const n = Object.keys(S.trash).length; return `<a class="btn fold trash" id="binLink" href="#trash">Donation bin${n ? ` <span class="dim">${n}</span>` : ''}</a>`; };
+const STARS = '<svg viewBox="0 0 24 24" width="26" height="26" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.700 5.900 6.300.8-4.700 4.300 1.300 6.300-5.600-3.200-5.600 3.200 1.300-6.300L3 9.700l6.300-.8Z"/></svg>';
+const starBtn = (o, where) => { const on = !!S.faves[outfitKey(o.items)]; return `<button class="star" data-a="star" data-id="${esc(where)}" aria-pressed="${on}" aria-label="Favorite: ${esc(o.name || 'this outfit')}">${STARS}</button>`; };
+const histBtn = () => `<button data-a="hist" class="ago" aria-label="Past outfits and favorites"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v5h5M4.500 10A8 8 0 1 1 4 14M12 8v4.500l3 2"/></svg><b>Past</b></button>`;
+// Everything known about a day gone by: what was worn, from the day itself or a trip, and what else was offered.
+function dayPast(d) {
+  const trip = Object.values(S.trips).find(t => t.days?.some(x => x.date === d && x.items?.length)), td = trip?.days.find(x => x.date === d), own = S.days[d]?.items?.length ? S.days[d] : null, worn = own || (td && { items: td.items, name: td.plan || `${trip.dest} trip`, why: '' }), I = S.ideas[d] || {};
+  return { worn, trip: !own && td ? trip.dest : '', others: uniqOutfits([...(d < today() ? I.list || [] : []), ...(I.past || [])], worn ? [outfitKey(worn.items)] : []) };
+}
+const pastDays = () => [...new Set([...Object.keys(S.days), ...Object.keys(S.ideas), ...Object.values(S.trips).flatMap(t => (t.days || []).map(x => x.date))])].filter(d => d <= today() && (x => x.others.length || x.worn && d < today())(dayPast(d))).sort().reverse();
+function oldOutfit(o, where, big) { // a past or favorite outfit: look, star, wear again
+  const l = pieces(o.items), gone = o.items.length - l.length, bad = l.filter(off), stop = gone ? `${gone} piece${gone > 1 ? 's have' : ' has'} left your closet.` : bad.length ? `${bad.map(i => `${esc(label(i))} (${STAG[i.state].toLowerCase()})`).join(', ')} can’t be worn right now.` : '';
+  return `<div class="ohead"><div><h3>${esc(o.name || 'Your outfit')}</h3>${o.sub ? `<p class="small">${esc(o.sub)}</p>` : ''}</div>${starBtn(o, where)}</div>${big ? (l.length ? lay(o.items, 'none') : '') : `<div class="strip">${l.map(i => `<span class="thumb" title="${esc(label(i))}">${img(i)}</span>`).join('')}</div>`}${big ? '' : `<p class="small">${l.map(i => esc(label(i))).join('; ')}</p>`}${stop ? `<p class="small"><b>${stop}</b></p>` : ''}<div class="row">${stop ? '' : `<button class="btn ${big ? 'on-sky' : ''}" data-a="again" data-id="${esc(where)}">Wear today</button>`}${meBtn(o.items, where, big ? 'on-sky' : '')}</div>`;
+}
+function vPast() {
+  const days = pastDays(), faves = Object.values(S.faves).sort((a, b) => b.at - a.at), show = days.slice(0, S.histN), fav = S.hist === 'faves';
+  const name = d => d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : fmt(d, d.slice(0, 4) === today().slice(0, 4) || span(d, today()) < 60 ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const times = f => { const k = outfitKey(f.items), w = Object.keys(S.days).filter(d => d <= today() && S.days[d].items && outfitKey(S.days[d].items) === k).sort(); return w.length ? `Worn ${w.length} time${w.length > 1 ? 's' : ''}, last on ${short(w.at(-1))}` : 'Not worn yet'; };
+  const dayCard = d => { const { worn, trip, others } = dayPast(d), open = !!S.histOpen[d]; return `<section class="pday"><h2>${name(d)}</h2>${worn && d < today() ? `<article class="lay">${oldOutfit({ ...worn, sub: trip ? `Planned for your ${trip} trip` : worn.why }, `past:${d}:${outfitKey(worn.items)}`, true)}</article>` : d < today() ? '<p class="dim">No outfit chosen.</p>' : ''}${others.length ? `<button class="btn fold" data-a="hist-open" data-id="${d}" aria-expanded="${open}">${d === today() ? 'Earlier ideas' : worn ? 'Other options' : 'Options that day'} <span class="dim">${others.length}</span></button>${open ? others.map(o => `<article class="panel">${oldOutfit(o, `past:${d}:${outfitKey(o.items)}`)}</article>`).join('') : ''}` : ''}</section>`; };
+  return `<section class="band tight"><div class="in"><div><a class="back" href="#today">Back to Today</a></div><h1>Past outfits</h1><div class="places" role="group" aria-label="Show">${[['days', 'By day', days.length], ['faves', 'Favorites', faves.length]].map(([k, v, c]) => `<button data-a="hist-tab" data-id="${k}" aria-pressed="${S.hist === k}">${v} <span>${c}</span></button>`).join('')}</div>
+  ${fav ? (faves.length ? `<p class="dim">These come up more often when you ask for outfits, once their pieces have had a rest.</p>${faves.map(f => `<article class="lay">${oldOutfit({ ...f, sub: times(f) }, 'fave:' + f.id, true)}</article>`).join('')}` : '<p class="note">No favorites yet. Tap the star on any outfit, and it will come up more often in your ideas.</p>') : show.length ? show.map(dayCard).join('') + (days.length > show.length ? '<div><button class="btn" data-a="hist-more">Show earlier days</button></div>' : '') : '<p class="note">Nothing here yet. Each day’s outfit, and the other options you had, will be kept here.</p>'}</div></section>`;
+}
 function vToday() {
   const d = S.date, chosen = S.days[d], sug = ideasFor(d), w = wxFor(d), key = 'suggest-' + d, on = chosen?.items?.some(has), trip = Object.values(S.trips).find(t => d >= t.start && d <= t.end && t.days?.some(x => x.date === d && x.items?.some(has))), tripDay = trip?.days.find(x => x.date === d);
-  const strip = `<div class="days" role="group" aria-label="Choose a day">${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
+  const strip = `<div class="days" role="group" aria-label="Choose a day">${histBtn()}${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
   const title = d === today() ? 'Today' : d === addDays(today(), 1) ? 'Tomorrow' : fmt(d, { weekday: 'long' });
   const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}${tripOn(d) && !w.manual ? ` in ${esc(tripOn(d).dest)}` : ''}` : placeFor(d) ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
-  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
+  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div class="ohead"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${starBtn(chosen, 'day')}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
   const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<div class="row"><button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button>${meBtn(tripDay.items, `trip:${trip.id}:${trip.days.indexOf(tripDay)}`, 'on-sky')}</div></section>` : '';
-  const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
+  const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div class="ohead"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${starBtn(o, 'idea:' + sugKey(o))}</div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
   const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="Lots of walking, drinks outside" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
   return `<section class="band tight"><div class="in">${strip}<div class="row between title"><h1>${title}</h1>${wx}</div>${errHtml('wx')}${pick}${fromTrip}${cards}${ask}${binLink()}</div></section>`;
 }
@@ -585,11 +610,11 @@ const after = fn => { later.push(fn); render(); };
 function render() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); later.splice(0).forEach(f => f()); }); } }
 function draw() {
   rollover();
-  for (const a of document.querySelectorAll('#tabs a')) a.dataset.tab === ({ trip: 'trips', trash: 'today' }[S.view] || S.view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  for (const a of document.querySelectorAll('#tabs a')) a.dataset.tab === ({ trip: 'trips', trash: 'today', past: 'today' }[S.view] || S.view) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   let h;
   if (S.noDb) h = `<section class="band"><div class="in"><h1>Sign in to open your closet</h1><p>Your clothes are saved privately with this page. Open it from your Claude account to see them.</p></div></section>`;
   else if (!S.ready) h = `<section class="band"><p>${S.late ? 'Your closet can’t be reached yet. Check your connection. This page keeps trying.' : 'Opening your closet…'}</p></section>`;
-  else if (S.view === 'trash') h = vTrash(); else if (S.view === 'trips') h = vTrips(); else if (S.view === 'trip') h = vTrip(); else if (S.view === 'shopping') h = vShopping(); else if (!all().length) h = emptyCloset() + (Object.keys(S.trash).length ? `<section class="band"><div class="in">${binLink()}</div></section>` : ''); else h = S.view === 'closet' ? vCloset() : vToday();
+  else if (S.view === 'trash') h = vTrash(); else if (S.view === 'past') h = vPast(); else if (S.view === 'trips') h = vTrips(); else if (S.view === 'trip') h = vTrip(); else if (S.view === 'shopping') h = vShopping(); else if (!all().length) h = emptyCloset() + (Object.keys(S.trash).length ? `<section class="band"><div class="in">${binLink()}</div></section>` : ''); else h = S.view === 'closet' ? vCloset() : vToday();
   autoWeather(); drawNext();
   if (h === lastHtml) return; lastHtml = h;
   const f = document.activeElement, inMain = main.contains(f), fid = inMain ? f.id : '', fa = inMain && f.dataset.a ? [f.dataset.a, f.dataset.id, f.dataset.n] : null, sel = fid && 'selectionStart' in f ? [f.selectionStart, f.selectionEnd] : null;
@@ -620,7 +645,7 @@ const DUET = `List every piece of clothing, shoes, bags and accessories you've s
 name | category | color | warmth (light/medium/warm) | dressiness (casual/smart/dressy) | owned or want to buy | notes
 Then add my sizes, style preferences, and anything I said I dislike.`;
 const opt = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${t}</option>`).join('');
-const outfitAt = w => { const [k, a, ...b] = w.split(':'), key = w.slice(5); return k === 'day' ? S.days[S.date] : k === 'idea' ? ideasFor(S.date).find(o => sugKey(o) === key) : (d => d && { ...d, name: fmt(d.date) })(S.trips[a]?.days?.[+b[0]]); };
+const outfitAt = w => { const [k, a, ...b] = w.split(':'), key = w.slice(5); return k === 'day' ? S.days[S.date] : k === 'fave' ? S.faves[a] : k === 'past' ? (({ worn, others }) => [worn, ...others].find(o => o && outfitKey(o.items) === b[0]))(dayPast(a)) : k === 'idea' ? ideasFor(S.date).find(o => sugKey(o) === key) : (d => d && { ...d, name: fmt(d.date) })(S.trips[a]?.days?.[+b[0]]); };
 const headD = t => `<div class="dhead"><h2 id="dlgTitle">${esc(t)}</h2><button class="x" type="button" data-a="close" aria-label="Close">×</button></div>`;
 const DLG = {
   add: () => headD('Add clothes') + `<div class="box"><button class="btn go" data-a="camera">Take a picture</button><p class="dim">Lay the piece flat or hang it up. Claude names it and draws it for your closet. Your picture is kept on the piece’s own page.</p><button class="btn" data-a="photos">Choose photos you have</button><button class="btn" data-a="new-item">Type one in</button><button class="btn" data-a="paste">Paste a list</button></div>`,
@@ -720,6 +745,11 @@ if (vv) { vv.addEventListener('resize', fitDlg); vv.addEventListener('scroll', f
 
 /* Where a pick lands: a day, an idea or a trip day. The date is fixed when the picker opens. */
 function setDay(d, items, extra = {}) { items = items.filter(has); if (!items.length) return clearDay(d); return put('days', d, { ...bare(S.days[d] || {}), ...extra, items, at: Date.now() }); }
+function chooseOutfit(d, o) { // what it replaces, and the idea it came from, stay with the day
+  const l = ideasFor(d), n = l.findIndex(x => sugKey(x) === sugKey(o)), old = S.days[d], swapped = old?.items?.length && outfitKey(old.items) !== outfitKey(o.items);
+  put('days', d, { items: o.items, name: o.name || '', why: o.why || '', occ: S.occ, at: Date.now() }); if (n >= 0 || swapped) setIdeas(d, l.filter((x, m) => m !== n), swapped ? [{ ...old, k: uid() }] : []); page.scrollTo({ top: 0 });
+  toast(`Outfit saved for ${d === today() ? 'today' : fmt(d, { weekday: 'long' })}.`, () => { old ? put('days', d, bare(old)) : del('days', d); const c = ideasFor(d); if (n >= 0 && !c.some(x => sugKey(x) === sugKey(o))) setIdeas(d, [...c.slice(0, n), o, ...c.slice(n)].slice(0, 6)); });
+}
 async function clearDay(d) { const undo = await toBin('days', d); if (undo) toast('Outfit cleared.', undo); }
 function openPick(target, sel, swap) { sel = (sel || []).filter(has); openDlg('pick', { target, sel, init: sel, swap, cat: swap ? S.items[swap]?.cat : 'all', q: '' }); }
 function savePick(sel) {
@@ -766,9 +796,7 @@ const A = {
   day: id => { S.date = id; render(); }, occ: id => { S.occ = id; render(); }, tab: id => { S.tab = id; render(); }, 'edit-list': () => { S.editList = !S.editList; render(); },
   suggest: () => { if (!canSave()) return; if (!wearable().length) return toast('Nothing is ready to wear. Change a piece’s status in your closet first.'); suggest(); },
   wear: k => {
-    if (!canSave()) return; const d = S.date, l = ideasFor(d), n = l.findIndex(o => sugKey(o) === k), o = l[n], old = S.days[d]; if (!o) return;
-    put('days', d, { items: o.items, name: o.name, why: o.why, occ: S.occ, at: Date.now() }); setIdeas(d, l.filter(x => x !== o)); page.scrollTo({ top: 0 });
-    toast(`Outfit saved for ${d === today() ? 'today' : fmt(d, { weekday: 'long' })}.`, () => { old ? put('days', d, bare(old)) : del('days', d); const c = ideasFor(d); if (!c.some(x => sugKey(x) === k)) setIdeas(d, [...c.slice(0, n), o, ...c.slice(n)].slice(0, 6)); });
+    if (!canSave()) return; const o = ideasFor(S.date).find(o => sugKey(o) === k); if (o) chooseOutfit(S.date, o);
   },
   'use-trip': id => canSave() && setDay(S.date, S.trips[id].days.find(x => x.date === S.date).items, { name: 'Trip outfit', why: '' }),
   'edit-day': () => canSave() && openPick({ date: S.date }, S.days[S.date]?.items), 'swap-day': id => canSave() && openPick({ date: S.date }, S.days[S.date].items, id), 'clear-day': () => canSave() && clearDay(S.date),
@@ -820,6 +848,12 @@ const A = {
     const undo = await toBin(kind, id); if (!undo) return; put('items', nid, d); toast(`${label(d)} moved to On order.`, () => { del('items', nid); undo(); });
   },
   'q-stop': () => { S.queue.stop = true; S.queue.ctl?.abort(); }, 'q-go': () => runQueue(), 'q-close': () => { S.queue = null; drawQueue(); },
+  hist: () => { S.histN = 14; location.hash = 'past'; }, 'hist-tab': id => { S.hist = id; page.scrollTo(0, 0); render(); }, 'hist-open': id => { S.histOpen[id] = !S.histOpen[id]; render(); }, 'hist-more': () => { S.histN += 14; render(); },
+  again: id => { if (!canSave()) return; const o = outfitAt(id); if (!o || !o.items.every(has)) return; S.date = today(); location.hash = 'today'; chooseOutfit(S.date, { items: o.items, name: o.name, why: '' }); },
+  star: id => { // a second tap takes it off again, with an undo in case that was a slip
+    if (!canSave()) return; const o = outfitAt(id); if (!o?.items?.length) return; const k = outfitKey(o.items), old = S.faves[k]; if (old) { del('faves', k); return toast('No longer a favorite.', () => put('faves', k, bare(old))); }
+    const when = id.startsWith('past:') ? id.split(':')[1] : S.date; put('faves', k, { items: o.items, name: o.name || `Outfit from ${short(when)}`, why: o.why || '', at: Date.now(), seen: 0 }); toast('Added to favorites. It will come up more often.');
+  },
   'see-me': id => openDlg('me', { where: id }), 'look-open': () => { S.lookOpen = !S.lookOpen; drawDlg(); }, look: id => { if (!canSave()) return; const [k, v] = id.split(':'); savePrefs({ look: { ...S.prefs.main?.look, [k]: v } }); drawDlg(); },
   duet: (id, b) => openDlg('duet', { id, n: b.dataset.n }), 'duet-go': () => { copy($('duetText').value, 'Copied. Paste it into Duet.'); }, 'duet-copy': () => copy($('duetText').value, 'Copied. Paste it into Duet.'),
   'copy-duet': () => copy(DUET, 'Copied. Paste it into Duet.'),
@@ -911,7 +945,7 @@ document.addEventListener('submit', e => { e.preventDefault(); if (e.target.data
 
 function route() {
   const h = location.hash.slice(1), was = S.view + S.tripId;
-  if (h.startsWith('trip-')) { S.view = 'trip'; S.tripId = h.slice(5); } else { S.view = ['closet', 'trips', 'trash', 'shopping'].includes(h) ? h : 'today'; S.tripId = null; }
+  if (h.startsWith('trip-')) { S.view = 'trip'; S.tripId = h.slice(5); } else { S.view = ['closet', 'trips', 'trash', 'shopping', 'past'].includes(h) ? h : 'today'; S.tripId = null; }
   if (S.view === 'closet' && buying(S.st) || S.view === 'shopping' && !buying(S.st)) { clearFilters(); if (S.view === 'shopping') S.st = S.shopSt; } // each tab starts without the other's filters
   if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; page.scrollTo(0, 0); } render(); snap();
 }

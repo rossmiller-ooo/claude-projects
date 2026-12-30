@@ -33,7 +33,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 #tabs a[aria-current]{opacity:1;border-color:#ff7a61}
 @media(min-width:760px){#tabs{order:0;display:flex;gap:28px;padding:0 max(5vw,16px)}#tabs a{min-height:52px;border-top:0;border-bottom:4px solid transparent}}
 /* days */
-.days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.days{display:grid;grid-template-columns:repeat(8,1fr);gap:2px}.days .ago{align-content:center;color:var(--dim);padding-block:8px}.days .ago b{font:600 13px Figtree,sans-serif;margin-top:4px}
 .days button{border:0;background:none;border-radius:12px;padding:8px 0 6px;min-height:62px;cursor:pointer;display:grid;justify-items:center;font-size:13px;line-height:1.2}
 .days b{font:700 21px Gabarito,sans-serif}.days i{width:7px;height:7px;border-radius:50%;margin-top:4px}
 .days .set i{background:var(--hot)}.days [aria-pressed=true]{background:var(--ink);color:var(--bg)}.days [aria-pressed=true].set i{background:light-dark(#ff7a61,#d2321c)}
@@ -132,3 +132,5 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weig
 .band.ctop{padding-bottom:4px}
 #drawMsg:empty{display:none}#drawMsg .busy{flex-wrap:nowrap}#drawMsg .busy::before{flex:none}
 .vb{display:grid;gap:6px;flex:none}.shop li .vb .btn{display:flex;align-items:center;justify-content:center;min-width:74px}.shop li .vb a.btn{background:none;border:1.5px solid var(--line)}
+.ohead{display:flex;align-items:flex-start;gap:8px;justify-content:space-between}.ohead>div{min-width:0}.star{flex:none;border:0;background:none;color:inherit;width:44px;height:44px;margin:-8px -10px 0 0;display:grid;place-items:center;cursor:pointer;border-radius:50%}.star svg{fill:none}.star[aria-pressed=true] svg{fill:#f2b21c;stroke:#6d4a00}
+.pday{display:grid;gap:10px}.pday+.pday{margin-top:10px}.panel>.strip,.panel>.row,.panel>p{margin:0}.pday .panel{display:grid;gap:10px}.pday .panel .btn{background:var(--bg)}

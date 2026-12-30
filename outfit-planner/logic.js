@@ -146,4 +146,13 @@ function cropBox(b, w, h) {
   if (r <= l || d <= t || (r - l) * (d - t) > 8800) return null;
   return [l / 100 * w, t / 100 * h, (r - l) / 100 * w, (d - t) / 100 * h].map(Math.round);
 }
-if (typeof module !== 'undefined') module.exports = { famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, wearNotes, fixState, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
+// The same pieces are the same outfit, whatever it is called and in whatever order.
+const outfitKey = ids => { let a = 7, b = 11; for (const c of [...new Set(ids || [])].sort().join('|')) { a = (a * 31 + c.charCodeAt(0)) >>> 0; b = (b * 131 + c.charCodeAt(0)) >>> 0; } return 'o' + a.toString(36) + b.toString(36); };
+const uniqOutfits = (l, skip = []) => { const seen = new Set(skip); return l.filter(o => o?.items?.length && !seen.has(outfitKey(o.items)) && seen.add(outfitKey(o.items))); };
+const FAVEODDS = .5; // how often a new set of ideas holds a favorite, when one is free to wear
+// Favorites that could come round again: every piece ready and rested, not worn as a whole within ten days, longest unseen first.
+function faveChoices(faves, days, d, ready, resting, skip) {
+  const near = new Set(Object.entries(days).filter(([k, v]) => k !== d && Math.abs(span(k, d)) <= 10 && v.items?.length).map(([, v]) => outfitKey(v.items)));
+  return Object.values(faves).filter(f => f.items?.length > 1 && f.items.every(i => ready.has(i) && !resting(i)) && !near.has(outfitKey(f.items)) && !skip.has(outfitKey(f.items))).sort((a, b) => (a.seen || 0) - (b.seen || 0)).slice(0, 4);
+}
+if (typeof module !== 'undefined') module.exports = { outfitKey, uniqOutfits, faveChoices, famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, wearNotes, fixState, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
