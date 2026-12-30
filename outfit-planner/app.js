@@ -45,12 +45,12 @@ function subscribe() {
 
 /* ---------- small things ---------- */
 const all = () => Object.values(S.items), stateOf = i => i.state || 'ready', own = () => all().filter(i => i.state !== 'wish'), wearable = () => own().filter(i => stateOf(i) === 'ready');
-const tripReady = t => own().filter(i => ['ready', 'wash'].includes(stateOf(i)) || (i.state === 'order' && i.due && i.due < t.start));
+const tripReady = t => own().filter(i => stateOf(i) === 'ready' || (i.state === 'order' && i.due && i.due < t.start));
 const has = id => !!S.items[id], off = i => stateOf(i) !== 'ready', style = () => S.prefs.main?.style || '', home = () => S.prefs.main?.home || '';
 const today = () => iso(new Date()), pieces = ids => sortItems((ids || []).map(i => S.items[i]).filter(Boolean));
 const img = it => garment(it); // drawings everywhere; the real photo shows only on the piece's own page
 const pic = it => `<span class="pic">${img(it)}</span>`, thumb = it => `<span class="thumb">${img(it)}</span>`;
-const STAG = { wash: 'In the wash', order: 'On order', replace: 'Replace', wish: 'Shopping list' };
+const STAG = { order: 'On order', replace: 'Replace', wish: 'Shopping list' };
 const dropPhoto = id => { if (id && assets) assets.delete(id).catch(() => {}); };
 const toastEl = $('toast'); let toastT, toastAt = 0;
 const quiet = () => { if (Date.now() - toastAt > 800 && !toastEl.querySelector('button')) toastEl.hidden = true; };
@@ -159,7 +159,7 @@ async function suggest() {
   const ok = await work('suggest-' + d, 'Putting outfits together…', async (signal, step) => {
     if (placeFor(d) && wxStale(d) && d >= today() && span(today(), d) < 7) { step('Checking the weather…'); try { await dayWeather(signal, d); } catch (e) { if (e?.code === 'cancelled' || e?.code === 'not_granted') throw e; } }
     step('Putting outfits together… this can take up to a minute.');
-    const c = catalog(list), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
+    const c = catalog(list, wearNotes(S.days, S.trips, d)), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
     const recent = Object.entries(S.days).filter(([k]) => k !== d && Math.abs(span(k, d)) <= 10).map(([k, v]) => `${k}: ${names(v.items || [])}`).filter(l => !l.endsWith(': ')).join('\n');
     const avoid = old.map(o => names(o.items)).join('\n');
     const r = await sample.json(`Suggest three different outfits from this person's own closet for ${fmt(d)}.
@@ -168,8 +168,9 @@ Weather: ${wxText(wxFor(d))}
 ${style() ? 'Their style notes: ' + style() + '\n' : ''}
 ${RULES}
 - Make the three clearly different from each other, and don't repeat a whole outfit worn or planned within ten days.
+- Leave out pieces marked "give it a rest" unless nothing else suits. Between pieces that suit equally well, choose the one not worn for longest.
 
-Closet (key | name | type | color | warmth | dressiness | notes):
+Closet (key | name | type | color | warmth | dressiness | notes | nearest wear):
 ${c.text}
 
 Worn or planned nearby:
@@ -298,7 +299,7 @@ async function addList(text) {
       await connected; if (!sample) throw { msg: 'Claude isn’t available here, so use one line per piece: name | category | color | warmth | dressiness | owned.' };
       const parts = ['']; for (const l of text.split('\n').flatMap(l => l.match(/.{1,6000}(?:\s|$)|.{1,6000}/g) || [''])) { if (parts.at(-1).length + l.length > 8000 || parts.at(-1).split('\n').length > 60) parts.push(''); parts[parts.length - 1] += l + '\n'; }
       for (const part of parts) {
-        const r = await sample.json(`Turn this text about someone's clothes into a list. One entry per garment, shoe, bag or accessory. "own" is false for things they were only considering buying. ${FIELDS} Infer warmth and dressiness when they aren't stated. "name" is specific and short. Leave out anything that isn't clothing. "state" is one of ready, wash, order (bought, not arrived), replace (doesn't fit, worn out or stained), wish.\nReply with only a JSON array: [{"name":"","cat":"top","colorName":"","color":"#1f2d52","warmth":1,"dressiness":2,"own":true,"state":"ready","notes":""}]\n\nText:\n${part}`, { signal, cache: false });
+        const r = await sample.json(`Turn this text about someone's clothes into a list. One entry per garment, shoe, bag or accessory. "own" is false for things they were only considering buying. ${FIELDS} Infer warmth and dressiness when they aren't stated. "name" is specific and short. Leave out anything that isn't clothing. "state" is one of ready, order (bought, not arrived), replace (doesn't fit, worn out or stained), wish.\nReply with only a JSON array: [{"name":"","cat":"top","colorName":"","color":"#1f2d52","warmth":1,"dressiness":2,"own":true,"state":"ready","notes":""}]\n\nText:\n${part}`, { signal, cache: false });
         found.push(...(Array.isArray(r) ? r : r?.items || []).map(cleanItem).filter(Boolean));
       }
     }
@@ -322,14 +323,13 @@ const lay = (ids, act, extra) => { const l = pieces(ids); return `<div class="pi
 const HERO = [{ name: 'jacket', cat: 'layer', color: '#33416e' }, { name: 'tee', cat: 'top', color: '#f7f7f5' }, { name: 'trousers', cat: 'bottom', color: '#c9982b' }, { name: 'crew', cat: 'knit', color: '#c22f33' }, { name: 'shoe', cat: 'shoes', color: '#6b4630' }, { name: 'hat', cat: 'accessory', color: '#2b0f2e' }, { name: 'bag', cat: 'bag', color: '#ef7c68' }];
 const emptyCloset = () => `<section class="lay wide"><div class="in"><h1>Fill your closet first</h1><p>Add photos and Claude sorts them into separate pieces. Or paste the list Duet writes for you. You can do both: photos attach to pieces already on the list.</p><div class="row"><button class="btn go" data-a="photos">Add photos</button><button class="btn on-sky" data-a="paste">Paste a list</button><button class="btn on-sky" data-a="new-item">Add one by hand</button></div><div class="pieces" aria-hidden="true">${HERO.map((h, i) => `<span class="piece ${i < 4 ? 'big' : ''}">${pic(h)}</span>`).join('')}</div></div></section>`;
 
-const washable = d => pieces(S.days[d]?.items).filter(i => ['top', 'tee', 'basic', 'active'].includes(i.cat) && !off(i));
 const binLink = () => { const n = Object.keys(S.trash).length; return `<a class="btn fold trash" id="binLink" href="#trash">Donation bin${n ? ` <span class="dim">${n}</span>` : ''}</a>`; };
 function vToday() {
   const d = S.date, chosen = S.days[d], sug = ideasFor(d), w = wxFor(d), key = 'suggest-' + d, on = chosen?.items?.some(has), trip = Object.values(S.trips).find(t => d >= t.start && d <= t.end && t.days?.some(x => x.date === d && x.items?.some(has))), tripDay = trip?.days.find(x => x.date === d);
   const strip = `<div class="days" role="group" aria-label="Choose a day">${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
   const title = d === today() ? 'Today' : d === addDays(today(), 1) ? 'Tomorrow' : fmt(d, { weekday: 'long' });
   const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}${tripOn(d) && !w.manual ? ` in ${esc(tripOn(d).dest)}` : ''}` : placeFor(d) ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
-  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button>${d <= today() && washable(d).length ? '<button class="btn on-sky" data-a="wash-day">Wash shirts</button>' : ''}<button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
+  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
   const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<div class="row"><button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button>${meBtn(tripDay.items, `trip:${trip.id}:${trip.days.indexOf(tripDay)}`, 'on-sky')}</div></section>` : '';
   const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
   const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="Lots of walking, drinks outside" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
@@ -439,7 +439,7 @@ function vCloset() {
   return `<section class="band tight"><div class="in"><div class="row between"><h1>Closet</h1><div class="row"><button class="btn go" data-a="add">Add clothes</button></div></div>
   <div class="chips scroll" id="stRow" role="group" aria-label="Status">${chips(sts, 'st', S.st)}</div></div></section>
   ${S.st === 'shop' ? '' : `<div class="stick"><div class="in"><div class="find"><input id="q" type="search" value="${esc(S.q)}" placeholder="Search your closet" aria-label="Search your closet" enterkeyhint="search" autocomplete="off"><button class="btn" data-a="filters">Filter${nf ? ` (${nf})` : ''}</button></div><div class="chips scroll" id="catRow" role="group" aria-label="Type">${chips(cats, 'cat', S.cat)}</div></div></div>`}
-  <section class="band tight"><div class="in">${act.length && S.st !== 'shop' ? `<div class="chips">${act.map(([k, v, t]) => `<button class="chip sm" data-a="f-off" data-id="${k}:${v}" aria-label="Remove filter ${t}">${t} ×</button>`).join('')}</div>` : ''}${S.items && all().some(i => i.state === 'wash') && ['all', 'wash'].includes(S.st) ? '<div><button class="link" data-a="wash-done">Everything in the wash is clean</button></div>' : ''}<div id="grid">${closetGrid()}</div></div></section>`;
+  <section class="band tight"><div class="in">${act.length && S.st !== 'shop' ? `<div class="chips">${act.map(([k, v, t]) => `<button class="chip sm" data-a="f-off" data-id="${k}:${v}" aria-label="Remove filter ${t}">${t} ×</button>`).join('')}</div>` : ''}<div id="grid">${closetGrid()}</div></div></section>`;
 }
 const tripDates = t => `${fmt(t.start, { month: 'short', day: 'numeric' })} to ${fmt(t.end, { month: 'short', day: 'numeric', year: 'numeric' })}`;
 /* ---------- trash ---------- */
@@ -468,7 +468,7 @@ const binName = t => t.kind === 'trips' ? `${t.data.dest} trip` : t.kind === 'da
 function vTrash() {
   const l = Object.values(S.trash).sort((a, b) => b.at - a.at), here = Object.keys(PLACES).filter(k => l.some(t => placeOf(t) === k)); if (S.bin !== 'all' && !here.includes(S.bin)) S.bin = 'all';
   const show = l.filter(t => S.bin === 'all' || placeOf(t) === S.bin), pick = t => t.kind === 'shop' ? t.data.item : t.kind === 'days' ? pieces((t.data.items || []).filter(has))[0] : t.kind === 'trips' ? { name: 'bag', cat: 'bag', color: '#ef7c68' } : t.data;
-  return `<section class="band tight"><div class="in"><div><a class="back" href="#today">Back to Today</a></div><div class="row between"><h1>Donation bin</h1>${show.length ? `<button class="btn" data-a="bin-empty">${S.sure ? `Delete ${show.length} for good?` : 'Empty bin'}</button>` : ''}</div>${l.length ? '<p>Anything you remove waits here until you empty it.</p>' : '<p class="note">Nothing here. Clothes, shopping list entries, trips, outfits and photos you remove will wait here in case you want them back.</p>'}
+  return `<section class="band tight"><div class="in"><div><a class="back" href="#today">Back to Today</a></div><div class="row between"><h1>Donation bin</h1>${show.length ? `<button class="btn" data-a="bin-empty">Empty bin</button>` : ''}</div>${l.length ? '<p>Anything you remove waits here until you empty it.</p>' : '<p class="note">Nothing here. Clothes, shopping list entries, trips, outfits and photos you remove will wait here in case you want them back.</p>'}
   ${here.length > 1 ? `<div class="chips scroll" role="group" aria-label="Where it was">${[['all', 'All'], ...here.map(k => [k, PLACES[k]])].map(([k, v]) => `<button class="chip" data-a="bin" data-id="${k}" aria-pressed="${S.bin === k}">${v} <span>${k === 'all' ? l.length : l.filter(t => placeOf(t) === k).length}</span></button>`).join('')}</div>` : ''}
   <ul class="bin">${show.map(t => `<li>${pick(t) ? thumb(pick(t)) : '<span class="thumb"></span>'}<div><b>${esc(binName(t))}</b><p class="dim small">${PLACES[placeOf(t)]}, removed ${short(iso(new Date(t.at)))}</p><button class="link" data-a="bin-del" data-id="${t.id}" aria-label="Delete ${esc(binName(t))} for good">Delete for good</button></div><button class="btn go" data-a="restore" data-id="${t.id}" aria-label="Restore ${esc(binName(t))}">Restore</button></li>`).join('')}</ul></div></section>`;
 }
@@ -539,7 +539,7 @@ const DLG = {
   filters: () => { const c = (k, v, t, sw) => `<button type="button" class="chip" data-a="f-tog" data-id="${k}:${v}" aria-pressed="${S.f[k].includes(k === 'color' ? v : +v)}">${sw ? `<i class="sw" style="background:${sw}"></i>` : ''}${t}</button>`; return headD('Filter') + `<div class="box"><div class="lab">Warmth<div class="chips">${Object.entries(WARM).map(([v, t]) => c('warm', v, t)).join('')}</div></div><div class="lab">Dressiness<div class="chips">${Object.entries(DRESS).map(([v, t]) => c('dress', v, t)).join('')}</div></div><div class="lab">Color<div class="chips">${Object.entries(FAMS).filter(([v]) => all().some(i => famsOf(i).includes(v))).map(([v, [t, x]]) => c('color', v, t, x)).join('')}</div></div><label for="sort">Sort<select id="sort">${opt({ type: 'By type', least: 'Least recently worn', new: 'Newest first' }, S.sort)}</select></label><div class="dfoot"><button class="btn go" data-a="close">Show ${all().filter(i => fits(i)).length}</button><button class="btn" data-a="f-clear">Clear</button></div></div>`; },
   item({ id }) {
     const i = S.items[id] || { cat: S.cat !== 'all' ? S.cat : 'top', warmth: 2, dressiness: 1, state: S.st === 'all' ? 'ready' : S.st === 'shop' ? 'wish' : S.st, pattern: 'solid', color: '#3a68b5' }, st = id && wearStats(S.days, today())[id], s = stateOf(i), ph = id ? i.photo : S.dlg.photo;
-    const quick = !id ? '' : `<div class="row quick">${{ ready: '<button type="button" class="btn go" data-a="quick" data-id="wash">Put in the wash</button>', wash: '<button type="button" class="btn go" data-a="quick" data-id="ready">It’s clean</button>', order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>', replace: `${bought(id) ? '' : `<button type="button" class="btn go" data-a="replace" data-id="${id}">${S.shop[id] ? 'See it on the shopping list' : 'Replace'}</button>`}<button type="button" class="btn" data-a="quick" data-id="ready">Wear it again</button>` }[s]}</div>`;
+    const quick = !id || s === 'ready' ? '' : `<div class="row quick">${{ order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>', replace: `${bought(id) ? '' : `<button type="button" class="btn go" data-a="replace" data-id="${id}">${S.shop[id] ? 'See it on the shopping list' : 'Replace'}</button>`}<button type="button" class="btn" data-a="quick" data-id="ready">Wear it again</button>` }[s]}</div>`;
     return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div>${quick}
     <label for="iName">Name<input id="iName" required maxlength="80" value="${esc(i.name || '')}" placeholder="Navy linen shirt" autocomplete="off"></label>
     <div class="g2"><label for="iCat">Type<select id="iCat">${opt(CATS, i.cat)}</select></label><label for="iState">Status<select id="iState">${opt(id && s !== 'wish' ? Object.fromEntries(Object.entries(STATE).filter(([k]) => k !== 'wish')) : STATE, s)}</select></label></div>
@@ -630,6 +630,28 @@ async function setStates(list) { const old = list.map(([id]) => [id, { state: st
 /* ---------- actions ---------- */
 const copy = async (text, ok) => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { toast('Copying was blocked. Select the text and copy it by hand.'); } };
 const locked = () => { if (!S.jobs['trip-' + S.tripId]) return false; toast('Wait for the plan to finish, or tap Stop.'); return true; };
+// Everything that removes or clears asks first: what to ask, what happens then, and the words on the button.
+const SURE = {
+  'clear-day': () => ['Clear this outfit?', 'It moves to the donation bin.', 'Clear outfit'],
+  'closet-del': id => [`Remove ${label(S.items[id])} from your closet?`, 'It moves to the donation bin.', 'Remove'],
+  'item-del': () => { const i = S.items[S.dlg.arg.id]; return [`Remove ${label(i)} from your ${i.state === 'wish' ? 'shopping list' : 'closet'}?`, 'It moves to the donation bin.', 'Remove']; },
+  'item-nophoto': () => ['Remove this photo?', S.dlg.arg.id ? 'It moves to the donation bin. The drawing stays.' : 'It won’t be saved with this piece.', 'Remove photo'],
+  'shop-del': id => [`Remove ${label(entry(id).item)} from your shopping list?`, 'It moves to the donation bin, along with the options found for it.', 'Remove'],
+  'shop-clear': (id, b) => [`Clear all ${entry(id).got[b.dataset.n].list.length} options?`, 'They won’t be suggested again. You can bring them back from the ones you passed on.', 'Clear all'],
+  'trip-del': () => [`Delete your ${S.trips[S.dlg.arg.id].dest} trip?`, 'Its outfits and packing list go with it to the donation bin.', 'Delete trip'],
+  unpack: id => [`Take ${label(S.items[id])} out of this trip?`, 'It leaves the packing list and the trip’s outfits. It stays in your closet.', 'Take it out'],
+  unextra: id => [`Remove ${S.trips[S.tripId].extras.find(e => e.id === id).name} from the packing list?`, '', 'Remove'],
+  untick: () => ['Untick everything?', 'The whole list goes back to not packed.', 'Untick all'],
+  'bin-del': id => [`Delete ${binName(S.trash[id])} for good?`, 'You won’t be able to restore it later.', 'Delete for good'],
+  'bin-empty': () => { const n = Object.values(S.trash).filter(t => S.bin === 'all' || placeOf(t) === S.bin).length; return [`Delete ${n} thing${n > 1 ? 's' : ''} for good?`, `${S.bin === 'all' ? 'This empties the whole donation bin.' : `This deletes only what came from ${PLACES[S.bin]}.`} You won’t be able to restore ${n > 1 ? 'them' : 'it'} later.`, 'Delete for good']; }
+};
+const askEl = $('ask'); let onYes = null;
+function ask([title, text, yes], go) {
+  askEl.innerHTML = `<div class="box"><h2 id="askTitle">${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}<div class="row"><button class="btn" type="button" data-ask="no" autofocus>Cancel</button><button class="btn go" type="button" data-ask="yes">${esc(yes)}</button></div></div>`;
+  onYes = go; askEl.showModal();
+}
+askEl.addEventListener('click', e => { const v = e.target === askEl ? 'no' : e.target.closest('[data-ask]')?.dataset.ask; if (!v) return; const go = onYes; askEl.close(); if (v === 'yes') go?.(); });
+askEl.addEventListener('close', () => onYes = null);
 const A = {
   stop: key => S.jobs[key]?.ctl.abort(), close: () => closeDlg(), none() {},
   day: id => { S.date = id; render(); }, occ: id => { S.occ = id; render(); }, tab: id => { S.tab = id; render(); }, 'edit-list': () => { S.editList = !S.editList; render(); },
@@ -639,7 +661,6 @@ const A = {
     put('days', d, { items: o.items, name: o.name, why: o.why, occ: S.occ, at: Date.now() }); setIdeas(d, l.filter(x => x !== o)); scrollTo({ top: 0 });
     toast(`Outfit saved for ${d === today() ? 'today' : fmt(d, { weekday: 'long' })}.`, () => { old ? put('days', d, bare(old)) : del('days', d); const c = ideasFor(d); if (!c.some(x => sugKey(x) === k)) setIdeas(d, [...c.slice(0, n), o, ...c.slice(n)].slice(0, 6)); });
   },
-  'wash-day': async () => { if (!canSave()) return; const l = washable(S.date); if (!l.length) return; const undo = await setStates(l.map(i => [i.id, { state: 'wash' }])); toast(`${l.map(label).join(', ')}: in the wash.`, undo); },
   'use-trip': id => canSave() && setDay(S.date, S.trips[id].days.find(x => x.date === S.date).items, { name: 'Trip outfit', why: '' }),
   'edit-day': () => canSave() && openPick({ date: S.date }, S.days[S.date]?.items), 'swap-day': id => canSave() && openPick({ date: S.date }, S.days[S.date].items, id), 'clear-day': () => canSave() && clearDay(S.date),
   'swap-sug': (id, b) => canSave() && openPick({ date: S.date, idea: b.dataset.n }, ideasFor(S.date).find(o => sugKey(o) === b.dataset.n)?.items, id),
@@ -651,7 +672,6 @@ const A = {
   st: id => { S.st = id; toGrid(); }, cat: id => { S.cat = id; toGrid(); }, fold: () => { S.open = !S.open; render(); }, filters: () => openDlg('filters'),
   'f-tog': id => { const [k, v] = id.split(':'), x = k === 'color' ? v : +v, l = S.f[k]; S.f = { ...S.f, [k]: l.includes(x) ? l.filter(y => y !== x) : [...l, x] }; drawDlg(); render(); },
   'f-off': id => { const [k, v] = id.split(':'); S.f = { ...S.f, [k]: S.f[k].filter(y => String(y) !== v) }; render(); }, 'f-clear': () => { S.f = { warm: [], dress: [], color: [] }; S.q = ''; S.cat = 'all'; S.sort = 'type'; if (S.dlg) closeDlg(); lastHtml = ''; if ($('q')) $('q').value = ''; render(); },
-  'wash-done': async () => { if (!canSave()) return; const l = own().filter(i => i.state === 'wash'); const undo = await setStates(l.map(i => [i.id, { state: 'ready' }])); toast(`${l.length} piece${l.length > 1 ? 's' : ''} back in your closet.`, undo); },
   quick: to => {
     if (!canSave()) return; const id = S.dlg.arg.id, i = S.items[id], v = itemVals(); if (!v) return;
     const d = { ...v, name: v.name || i.name, state: to, due: '', why: '', whyText: '', notes: arrived(v.notes, stateOf(i)) }, old = Object.fromEntries(Object.keys(d).map(k => [k, i[k] ?? (k === 'price' ? null : k === 'state' ? 'ready' : '')]));
@@ -675,8 +695,8 @@ const A = {
   'shop-unpass': (id, b) => { const n = b.dataset.n, at = n.indexOf(':'); if (canSave()) unpass(id, n.slice(0, at), [n.slice(at + 1)]); },
   buy: (id, b) => openDlg('buy', { id, n: b.dataset.n }),
   'shop-del': async id => { if (!canSave()) return; S.jobs['shop-' + id]?.ctl.abort(); delete S.more[id]; if (!S.shop[id]) return removeItem(id); const old = S.shop[id], undo = await toBin('shop', id); if (undo) toast(`${label(old.item)} moved from your shopping list to the donation bin.`, undo); },
-  bin: id => { S.bin = id; S.sure = false; render(); }, 'bin-del': id => canSave() && purge([S.trash[id]]),
-  'bin-empty': () => { if (!canSave()) return; if (!S.sure) { S.sure = true; render(); return setTimeout(() => { S.sure = false; render(); }, 5000); } S.sure = false; purge(Object.values(S.trash).filter(t => S.bin === 'all' || placeOf(t) === S.bin)); },
+  bin: id => { S.bin = id; render(); }, 'bin-del': id => canSave() && purge([S.trash[id]]),
+  'bin-empty': () => { if (!canSave()) return; purge(Object.values(S.trash).filter(t => S.bin === 'all' || placeOf(t) === S.bin)); },
   restore: async id => { if (!canSave()) return; const t = S.trash[id]; if (t && await restore(id)) toast(`${binName(t)} is back in ${{ closet: 'your closet', shop: 'your shopping list', trips: 'your trips', days: 'your week', photo: 'your closet' }[placeOf(t)]}.`); },
   'shop-buy': async (id, b) => {
     if (!canSave()) return; const E = entry(id); if (!E) return; const [k, n] = b.dataset.n.split(':'), f = E.got?.[k]?.list[n], i = E.item, nid = uid(); if (!f && k !== 'own') return; if (S.dlg) closeDlg();
@@ -705,7 +725,8 @@ const A = {
 const toGrid = () => after(() => { const s = main.querySelector('.stick'), y = s && s.getBoundingClientRect().top; if (s && scrollY > 0 && y <= 60) scrollTo(0, main.querySelector('#grid').getBoundingClientRect().top + scrollY - s.offsetHeight - s.offsetTop * 0 - 70); main.querySelectorAll('.chips.scroll [aria-pressed=true]').forEach(c => { const p = c.parentNode; if (c.offsetLeft < p.scrollLeft || c.offsetLeft + c.offsetWidth > p.scrollLeft + p.clientWidth) p.scrollLeft = c.offsetLeft - 40; }); });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
-  A[a]?.(b.dataset.id, b);
+  if (!SURE[a]) return A[a]?.(b.dataset.id, b);
+  if (canSave() && !(['unpack', 'unextra', 'untick'].includes(a) && locked())) ask(SURE[a](b.dataset.id, b), () => A[a](b.dataset.id, b));
 });
 document.addEventListener('input', e => {
   const t = e.target; if (t.dataset.size) S.sizes[t.dataset.size] = t.value; if (t.id === 'planText') S.plan = t.value; else if (t.id === 'extraName') S.extra = t.value; else if (t.id === 'q') { S.q = t.value; render(); }
@@ -777,7 +798,7 @@ function route() {
   if (h.startsWith('trip-')) { S.view = 'trip'; S.tripId = h.slice(5); } else { S.view = ['closet', 'trips', 'trash'].includes(h) ? h : 'today'; S.tripId = null; }
   if (S.view + S.tripId !== was) { if (S.dlg) closeDlg(); quiet(); S.editList = false; scrollTo(0, 0); } render(); snap();
 }
-addEventListener('hashchange', route);
+addEventListener('hashchange', () => { if (askEl.open) askEl.close(); route(); });
 const tick = () => { if (S.ready && today() !== S.day) render(); else autoWeather(); };
 document.addEventListener('visibilitychange', () => document.hidden || tick()); setInterval(tick, 30000);
 

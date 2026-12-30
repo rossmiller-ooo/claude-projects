@@ -1,6 +1,6 @@
 // Pure helpers: no page or storage access, so they can be tested on their own.
 const CATS = { top: 'Shirts', tee: 'T-shirts and henleys', knit: 'Sweaters and hoodies', layer: 'Jackets and overshirts', bottom: 'Pants and shorts', dress: 'Dresses and suits', shoes: 'Shoes', accessory: 'Accessories', bag: 'Bags', active: 'Swim and sport', basic: 'Socks, underwear, sleep' };
-const STATE = { ready: 'Ready to wear', wash: 'In the wash', order: 'On order', replace: 'Needs replacing', wish: 'Shopping list' };
+const STATE = { ready: 'Ready to wear', order: 'On order', replace: 'Needs replacing', wish: 'Shopping list' };
 const PATTERN = { solid: 'Solid', plaid: 'Plaid', windowpane: 'Windowpane', stripe: 'Stripe', quilt: 'Quilted', knit: 'Chunky knit', fleck: 'Flecked' };
 const WARM = { 1: 'Light', 2: 'Medium', 3: 'Warm' };
 const DRESS = { 1: 'Casual', 2: 'Smart', 3: 'Dressy' };
@@ -49,7 +49,8 @@ const WHY = { small: 'Too small or tight', big: 'Too big', worn: 'Worn out', sta
 const guessWhy = notes => { const t = String(notes || '').toLowerCase(); return /\btoo (tight|small|short)|doesn.t fit/.test(t) ? 'small' : /\btoo (big|large|long|loose)/.test(t) ? 'big' : /stain/.test(t) ? 'stain' : /\btorn|\bhole|\brip|broken/.test(t) ? 'torn' : /worn out|threadbare/.test(t) ? 'worn' : ''; };
 const whyOf = i => i.why === 'other' ? i.whyText || WHY.other : WHY[i.why] || '';
 // "Doesn't fit" used to be a status of its own. Pieces saved that way, or before reasons existed, get one from their notes.
-const fixState = i => i.state === 'nofit' || (i.state === 'replace' && i.why === undefined) ? { ...i, state: 'replace', why: i.why || guessWhy(i.notes) || (i.state === 'nofit' ? 'small' : '') } : i;
+// Clothes used to be marked as in the wash; those count as ready now.
+const fixState = i => i.state === 'wash' ? { ...i, state: 'ready' } : i.state === 'nofit' || (i.state === 'replace' && i.why === undefined) ? { ...i, state: 'replace', why: i.why || guessWhy(i.notes) || (i.state === 'nofit' ? 'small' : '') } : i;
 const httpsUrl = u => { try { const x = new URL(String(u || '').trim().replace(/^http:/i, 'https:')); return x.protocol === 'https:' && x.hostname.includes('.') ? x.href : ''; } catch { return ''; } };
 // One thing found in a shop, checked before it is saved.
 function cleanFind(f) {
@@ -75,7 +76,7 @@ const CATSYN = { layer: 'coat outerwear', top: 'button-down shirt', bottom: 'pan
 const searchText = i => norm([i.name, i.colorName, i.notes, CATS[i.cat], CATSYN[i.cat], STATE[i.state], i.state === 'replace' && whyOf(i), WARM[i.warmth], DRESS[i.dressiness], PATTERN[i.pattern], ...famsOf(i).map(f => FAMS[f][0]), ...SYN.filter(x => x[0].test(i.name)).map(x => x[1])].join(' '));
 function guessState(notes) {
   const t = String(notes || '').toLowerCase();
-  return /(^|, )(in the wash|at the cleaners)/.test(t) ? 'wash' : /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'replace' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
+  return /(?<!not )\btoo (tight|small|big|large|short)|doesn.t fit/.test(t) ? 'replace' : /\breplac(e|ing|ement)\b|stained|worn out/.test(t) ? 'replace' : /(^|, )on order/.test(t) ? 'order' : 'ready';
 }
 function guessPattern(s) {
   const t = String(s || '').toLowerCase();
@@ -112,11 +113,19 @@ const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const sameItem = (a, b) => (a.state === 'wish') === (b.state === 'wish') && a.cat === b.cat && norm(a.name) === norm(b.name) && (!a.colorName || !b.colorName || norm(a.colorName) === norm(b.colorName));
 
 // Short keys keep prompts small and make made-up ids easy to reject.
-function catalog(items) {
+function catalog(items, note = () => '') {
   const key = new Map(), back = new Map();
   items.forEach((it, i) => { key.set(it.id, 'c' + (i + 1)); back.set('c' + (i + 1), it.id); });
-  const text = items.map(it => [key.get(it.id), it.name, it.cat, it.colorName || it.color, WARM[it.warmth], DRESS[it.dressiness], it.notes].filter(Boolean).join(' | ')).join('\n');
+  const text = items.map(it => [key.get(it.id), it.name, it.cat, it.colorName || it.color, WARM[it.warmth], DRESS[it.dressiness], it.notes, note(it)].filter(Boolean).join(' | ')).join('\n');
   return { text, key, ids: ks => [...new Set((Array.isArray(ks) ? ks : []).map(k => back.get(String(k).trim())).filter(Boolean))] };
+}
+// How many days a piece rests between wears before it is suggested again. Types not listed can be worn any day.
+const REST = { top: 7, tee: 7, dress: 7, knit: 3, bottom: 3, active: 2 };
+// Says when each piece is worn closest to date d, counting trip days that have no outfit of their own.
+function wearNotes(days, trips, d) {
+  const by = {}, near = {}; for (const t of Object.values(trips)) for (const x of t.days || []) by[x.date] = x.items; for (const k in days) if (days[k].items?.length) by[k] = days[k].items;
+  for (const k in by) { const n = span(k, d); if (n) for (const id of by[k] || []) if (!(id in near) || Math.abs(n) < Math.abs(near[id])) near[id] = n; }
+  return i => { const n = near[i.id], a = Math.abs(n), s = a === 1 ? '' : 's'; return !n ? '' : (n > 0 ? `worn ${a} day${s} before` : `planned ${a} day${s} after`) + (a < (REST[i.cat] || 0) ? ', give it a rest' : ''); };
 }
 function wearStats(days, today) {
   const m = {};
@@ -137,4 +146,4 @@ function cropBox(b, w, h) {
   if (r <= l || d <= t || (r - l) * (d - t) > 8800) return null;
   return [l / 100 * w, t / 100 * h, (r - l) / 100 * w, (d - t) / 100 * h].map(Math.round);
 }
-if (typeof module !== 'undefined') module.exports = { famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
+if (typeof module !== 'undefined') module.exports = { famsOf, CATS, STATE, family, arrived, searchText, guessState, label, cleanItem, parsePiped, guessCat, catalog, wearStats, wearNotes, fixState, packIds, packProgress, cropBox, span, addDays, range, iso, day, colorHex, sameItem, esc };
