@@ -2,14 +2,14 @@
 const $ = id => document.getElementById(id), main = $('main'), page = $('page'), dlg = $('dlg');
 const S = {
   view: 'today', tripId: null, date: iso(new Date()), day: iso(new Date()), occ: 'Everyday', plan: '', wx: {}, ideas: {},
-  st: 'all', cat: 'all', f: { warm: [], dress: [], color: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
-  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, faves: {}, op: null, hist: 'days', histN: 14, histOpen: {}, bin: 'all', more: {}, pane: {}, past: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
+  st: 'all', cat: 'all', f: { warm: [], dress: [], color: [], fave: [] }, q: '', sort: 'type', open: false, tab: 'pack', editList: false,
+  items: {}, days: {}, trips: {}, prefs: {}, shop: {}, trash: {}, op: null, histN: 14, histOpen: {}, bin: 'all', more: {}, pane: {}, past: {}, ready: false, late: false, noDb: false, jobs: {}, errs: {}, dlg: null, queue: null, tail: 0
 };
 let db, assets, sample, limits = {}, connected;
 
 /* ---------- storage ---------- */
 // Changes show at once and are written in the background: in order per document, a few at a time, retried, and rolled back if they fail.
-const chains = {}, server = { items: {}, days: {}, trips: {}, prefs: {}, ideas: {}, shop: {}, trash: {}, faves: {} }, waiting = []; let active = 0, ops = [];
+const chains = {}, server = { items: {}, days: {}, trips: {}, prefs: {}, ideas: {}, shop: {}, trash: {} }, waiting = []; let active = 0, ops = [];
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function slot(fn) { while (active >= 4) await new Promise(r => waiting.push(r)); active++; try { return await fn(); } finally { active--; waiting.shift()?.(); } }
 function write(path, op, data) {
@@ -34,11 +34,11 @@ const del = (kind, id) => change(kind, id, 'delete');
 
 function subscribe() {
   const got = new Set(), t = setTimeout(() => { S.late = true; render(); }, 10000);
-  for (const k of ['items', 'days', 'trips', 'prefs', 'ideas', 'shop', 'trash', 'faves']) db.collection(k).onSnapshot(snap => {
+  for (const k of ['items', 'days', 'trips', 'prefs', 'ideas', 'shop', 'trash']) db.collection(k).onSnapshot(snap => {
     const m = {}; for (const d of snap.docs) m[d.id] = { ...d.data(), id: d.id };
     server[k] = m; rebuild(k);
     if (!snap.metadata.fromCache) got.add(k);
-    if (got.size === 8 && !S.ready) { S.ready = true; S.late = false; clearTimeout(t); }
+    if (got.size === 7 && !S.ready) { S.ready = true; S.late = false; clearTimeout(t); }
     render();
   }, () => { clearTimeout(t); S.late = true; render(); });
 }
@@ -54,7 +54,7 @@ const STAG = { order: 'On order', wish: 'Shopping list', new: 'New' };
 const dropPhoto = id => { if (id && assets) assets.delete(id).catch(() => {}); };
 const toastEl = $('toast'); let toastT, toastAt = 0;
 const quiet = () => { if (Date.now() - toastAt > 800 && !toastEl.querySelector('button')) toastEl.hidden = true; };
-const seatToast = () => { const head = S.dlg && dlg.querySelector('.dhead'); if (head) head.after(toastEl); else document.body.append(toastEl); toastEl.classList.toggle('indlg', !!head); };
+const seatToast = () => { const head = S.dlg && dlg.querySelector('.dhead'); if (head) head.after(toastEl); else document.body.append(toastEl); toastEl.classList.toggle('indlg', !!head); toastEl.style.top = head ? head.offsetHeight + 'px' : ''; };
 function toast(msg, undo) {
   toastAt = Date.now(); const t = toastEl; t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`; t.hidden = false;
   seatToast();
@@ -225,6 +225,7 @@ const RULES = `Rules for outfits:
 - Each outfit is complete: a top and bottom, or a dress or suit, plus shoes and a belt if it suits. Add a layer when the low is under 62°F or rain is likely. Add at most two accessories or bags when they help.
 - Read the notes and follow them. "Wear open" means that piece only works unbuttoned over a top. Tattered or worn pieces are for casual days at home, not for work, dinner or dressy plans.
 - A sweater, overshirt or jacket goes over a tee or shirt. Avoid putting two plaids together.
+- Pieces marked "favorite" are ones they love. When a favorite and another piece suit equally well, choose the favorite.
 - Match dressiness to the plan and warmth to the weather. Combine colors deliberately.`;
 const LAZYRULES = `
 This is a lazy day spent at home, so these come before the rules above:
@@ -246,27 +247,25 @@ async function suggest() {
     const c = catalog(list, wearNotes(S.days, S.trips, d)), names = ids => ids.map(i => c.key.get(i)).filter(Boolean).join('+');
     const recent = Object.entries(S.days).filter(([k]) => k !== d && Math.abs(span(k, d)) <= 10).map(([k, v]) => `${k}: ${names(v.items || [])}`).filter(l => !l.endsWith(': ')).join('\n');
     const had = [...old, ...(S.ideas[d]?.past || []).slice(0, 12)], avoid = had.map(o => names(o.items)).join('\n');
-    const note = wearNotes(S.days, S.trips, d), choices = Math.random() < FAVEODDS ? faveChoices(S.faves, S.days, d, new Set(list.map(i => i.id)), i => note(S.items[i]).includes('give it a rest'), new Set([...had, S.days[d]].filter(Boolean).map(o => outfitKey(o.items)))) : [];
-    const loved = Object.values(S.faves).filter(f => f.items?.every(has)).slice(-8).map(f => names(f.items)).filter(x => x.includes('+'));
+    const note = wearNotes(S.days, S.trips, d), picks = Math.random() < FAVEODDS ? favePicks(list, i => note(i).includes('give it a rest'), wearStats(S.days, today()), new Set(had.flatMap(o => o.items))) : [];
     const r = await sample.json(`Suggest three different outfits from this person's own closet for ${fmt(d)}.
 Plan: ${occ}${plan ? '. ' + plan : ''}
 Weather: ${wxText(wxFor(d))}
 ${style() ? 'Their style notes: ' + style() + '\n' : ''}
 ${RULES}${occ === LAZY ? LAZYRULES : ''}
 - Make the three clearly different from each other, and don't repeat a whole outfit worn or planned within ten days.
-- Leave out pieces marked "give it a rest" unless nothing else suits. Between pieces that suit equally well, choose the one not worn for longest.
+- Leave out pieces marked "give it a rest" unless nothing else suits. Between other pieces that suit equally well, choose the one not worn for longest.
 
 Closet (key | name | type | color | warmth | dressiness | notes | nearest wear):
 ${c.text}
 
 Worn or planned nearby:
 ${recent || 'none'}
-${avoid ? 'Already suggested, so do something else:\n' + avoid + '\n' : ''}${choices.length ? `Favorites of theirs to bring back. Make one of the three exactly one of these, whichever suits the weather and plan best, and give its key as "fav". If none suits, leave them all out:\n${choices.map((f, n) => `f${n + 1}: ${f.name} = ${names(f.items)}`).join('\n')}\n` : loved.length ? `Outfits they love, as a guide to their taste. Don't repeat them this time:\n${loved.join('\n')}\n` : ''}
-Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"why":"one short sentence on why it suits the day"${choices.length ? ',"fav":""' : ''}}]`, { signal, cache: false });
-    const back = o => choices[/^f[1-4]$/.test(o?.fav) ? o.fav[1] - 1 : -1]; // a favorite comes back exactly as it was saved
-    const out = (Array.isArray(r) ? r : r?.outfits || []).map(o => ({ k: uid(), name: back(o)?.name || clip(o?.name, 50) || 'Outfit', why: clip(o?.why, 240), items: back(o)?.items || c.ids(o?.items).filter(has) })).filter(o => o.items.length > 1).slice(0, 3);
+${avoid ? 'Already suggested, so do something else:\n' + avoid + '\n' : ''}${picks.length ? `Favorite pieces they want to wear more often:\n${picks.map(i => `${c.key.get(i.id)}: ${label(i)}`).join('\n')}\nBuild ${picks.length > 1 ? 'two of the three outfits around these, a different one in each' : 'one of the three outfits around this'}. Skip any that doesn't suit the weather or the plan.\n` : ''}
+Reply with only JSON: [{"name":"two to four plain words","items":["c1","c2"],"why":"one short sentence on why it suits the day"}]`, { signal, cache: false });
+    const out = (Array.isArray(r) ? r : r?.outfits || []).map(o => ({ k: uid(), name: clip(o?.name, 50) || 'Outfit', why: clip(o?.why, 240), items: c.ids(o?.items).filter(has) })).filter(o => o.items.length > 1).slice(0, 3);
     if (!out.length) throw { msg: list.length < 4 ? 'There are too few pieces ready to make an outfit. Add more clothes first.' : 'No complete outfit came back. Try again, or change the plan.' };
-    setIdeas(d, uniqOutfits(out), old); for (const o of out) { const k = outfitKey(o.items); if (S.faves[k]) patch('faves', k, { seen: Date.now() }); }
+    setIdeas(d, uniqOutfits(out), old);
   });
   if (ok && S.view === 'today' && S.date === d && !S.dlg && touched <= began && !typing(document.activeElement)) after(() => { const s = main.querySelector('.sugs'); if (s) { s.scrollLeft = 0; s.focus({ preventScroll: true }); s.scrollIntoView({ block: 'start' }); } });
 }
@@ -449,7 +448,7 @@ async function addList(text) {
 const savePrefs = p => put('prefs', 'main', { ...bare(S.prefs.main || {}), ...p });
 
 /* ---------- screens ---------- */
-const piece = (it, act, extra, big) => `<button class="piece ${big ? 'big' : 'mini'}${big === null ? ' one' : ''}" data-a="${act}" data-id="${it.id}" ${extra || ''} aria-label="${act === 'none' ? '' : 'Swap '}${esc(label(it))}${off(it) ? ', ' + STAG[it.state] : ''}">${pic(it)}<span>${esc(label(it))}${off(it) ? ` <b>${STAG[it.state]}</b>` : ''}</span></button>`;
+const piece = (it, act, extra, big) => `<button class="piece ${big ? 'big' : 'mini'}${big === null ? ' one' : ''}" data-a="${act}" data-id="${it.id}" ${extra || ''} aria-label="${act === 'none' ? '' : 'Swap '}${esc(label(it))}${off(it) ? ', ' + STAG[it.state] : ''}">${pic(it)}${faveMark(it)}<span>${esc(label(it))}${off(it) ? ` <b>${STAG[it.state]}</b>` : ''}</span></button>`;
 const SMALL = ['shoes', 'accessory', 'bag', 'basic'];
 const meBtn = (ids, where, cls = '') => fullOutfit(pieces(ids)) ? `<button class="btn ${cls}" data-a="see-me" data-id="${esc(where)}">See it on me</button>` : '';
 const lay = (ids, act, extra) => layOut(pieces(ids), act, extra), layOut = (l, act, extra) => { return `<div class="pieces">${l.map(i => piece(i, act, extra, SMALL.includes(i.cat) ? (l.filter(x => SMALL.includes(x.cat)).length === 1 ? null : false) : true)).join('')}</div>`; };
@@ -458,34 +457,33 @@ const emptyCloset = () => `<section class="lay wide"><div class="in"><h1>Fill yo
 
 const binLink = () => { const n = Object.keys(S.trash).length; return `<a class="btn fold trash" id="binLink" href="#trash">Donation bin${n ? ` <span class="dim">${n}</span>` : ''}</a>`; };
 const STARS = '<svg viewBox="0 0 24 24" width="26" height="26" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.700 5.900 6.300.8-4.700 4.300 1.300 6.300-5.600-3.200-5.600 3.200 1.300-6.300L3 9.700l6.300-.8Z"/></svg>';
-const starBtn = (o, where) => { const on = !!S.faves[outfitKey(o.items)]; return `<button class="star" data-a="star" data-id="${esc(where)}" aria-pressed="${on}" aria-label="Favorite: ${esc(o.name || 'this outfit')}">${STARS}</button>`; };
-const histBtn = () => `<button data-a="hist" class="ago" aria-label="Past outfits and favorites"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v5h5M4.500 10A8 8 0 1 1 4 14M12 8v4.500l3 2"/></svg><b>Past</b></button>`;
+const starBtn = i => `<button type="button" class="star" id="iStar" data-a="star" data-id="${i.id}" aria-pressed="${!!i.fave}" aria-label="Favorite">${STARS}</button>`, faveMark = i => i.fave && i.state !== 'wish' ? `<i class="fmark">${STARS}</i>` : '';
+const histBtn = () => `<button data-a="hist" class="ago" aria-label="Past outfits"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v5h5M4.500 10A8 8 0 1 1 4 14M12 8v4.500l3 2"/></svg><b>Past</b></button>`;
 // Everything known about a day gone by: what was worn, from the day itself or a trip, and what else was offered.
 function dayPast(d) {
   const trip = Object.values(S.trips).find(t => t.days?.some(x => x.date === d && x.items?.length)), td = trip?.days.find(x => x.date === d), own = S.days[d]?.items?.length ? S.days[d] : null, worn = own || (td && { items: td.items, name: td.plan || `${trip.dest} trip`, why: '' }), I = S.ideas[d] || {};
   return { worn, trip: !own && td ? trip.dest : '', others: uniqOutfits([...(d < today() ? I.list || [] : []), ...(I.past || [])], worn ? [outfitKey(worn.items)] : []) };
 }
 const pastDays = () => [...new Set([...Object.keys(S.days), ...Object.keys(S.ideas), ...Object.values(S.trips).flatMap(t => (t.days || []).map(x => x.date))])].filter(d => d <= today() && (x => x.others.length || x.worn && d < today())(dayPast(d))).sort().reverse();
-function oldOutfit(o, where, big) { // a past or favorite outfit: look, star, wear again
+function oldOutfit(o, where, big) { // a past outfit: look, wear again
   const l = pieces(o.items), gone = o.items.length - l.length, bad = l.filter(off), stop = gone ? `${gone} piece${gone > 1 ? 's have' : ' has'} left your closet.` : bad.length ? `${bad.map(i => `${esc(label(i))} (${STAG[i.state].toLowerCase()})`).join(', ')} can’t be worn right now.` : '';
-  return `<div class="ohead"><div><h3>${esc(o.name || 'Your outfit')}</h3>${o.sub ? `<p class="small">${esc(o.sub)}</p>` : ''}</div>${starBtn(o, where)}</div>${big ? (l.length ? lay(o.items, 'none') : '') : `<div class="strip">${l.map(i => `<span class="thumb" title="${esc(label(i))}">${img(i)}</span>`).join('')}</div>`}${big ? '' : `<p class="small">${l.map(i => esc(label(i))).join('; ')}</p>`}${stop ? `<p class="small"><b>${stop}</b></p>` : ''}<div class="row">${stop ? '' : `<button class="btn ${big ? 'on-sky' : ''}" data-a="again" data-id="${esc(where)}">Wear today</button>`}${meBtn(o.items, where, big ? 'on-sky' : '')}</div>`;
+  return `<div class="ohead"><div><h3>${esc(o.name || 'Your outfit')}</h3>${o.sub ? `<p class="small">${esc(o.sub)}</p>` : ''}</div></div>${big ? (l.length ? lay(o.items, 'none') : '') : `<div class="strip">${l.map(i => `<span class="thumb" title="${esc(label(i))}">${img(i)}</span>`).join('')}</div>`}${big ? '' : `<p class="small">${l.map(i => esc(label(i))).join('; ')}</p>`}${stop ? `<p class="small"><b>${stop}</b></p>` : ''}<div class="row">${stop ? '' : `<button class="btn ${big ? 'on-sky' : ''}" data-a="again" data-id="${esc(where)}">Wear today</button>`}${meBtn(o.items, where, big ? 'on-sky' : '')}</div>`;
 }
 function vPast() {
-  const days = pastDays(), faves = Object.values(S.faves).sort((a, b) => b.at - a.at), show = days.slice(0, S.histN), fav = S.hist === 'faves';
+  const days = pastDays(), show = days.slice(0, S.histN);
   const name = d => d === today() ? 'Today' : d === addDays(today(), -1) ? 'Yesterday' : fmt(d, d.slice(0, 4) === today().slice(0, 4) || span(d, today()) < 60 ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-  const times = f => { const k = outfitKey(f.items), w = Object.keys(S.days).filter(d => d <= today() && S.days[d].items && outfitKey(S.days[d].items) === k).sort(); return w.length ? `Worn ${w.length} time${w.length > 1 ? 's' : ''}, last on ${short(w.at(-1))}` : 'Not worn yet'; };
   const dayCard = d => { const { worn, trip, others } = dayPast(d), open = !!S.histOpen[d]; return `<section class="pday"><h2>${name(d)}</h2>${worn && d < today() ? `<article class="lay">${oldOutfit({ ...worn, sub: trip ? `Planned for your ${trip} trip` : worn.why }, `past:${d}:${outfitKey(worn.items)}`, true)}</article>` : d < today() ? '<p class="dim">No outfit chosen.</p>' : ''}${others.length ? `<button class="btn fold" data-a="hist-open" data-id="${d}" aria-expanded="${open}">${d === today() ? 'Earlier ideas' : worn ? 'Other options' : 'Options that day'} <span class="dim">${others.length}</span></button>${open ? others.map(o => `<article class="panel">${oldOutfit(o, `past:${d}:${outfitKey(o.items)}`)}</article>`).join('') : ''}` : ''}</section>`; };
-  return `<section class="band tight"><div class="in"><div><a class="back" href="#today">Back to Today</a></div><h1>Past outfits</h1><div class="places" role="group" aria-label="Show">${[['days', 'By day', days.length], ['faves', 'Favorites', faves.length]].map(([k, v, c]) => `<button data-a="hist-tab" data-id="${k}" aria-pressed="${S.hist === k}">${v} <span>${c}</span></button>`).join('')}</div>
-  ${fav ? (faves.length ? `<p class="dim">These come up more often when you ask for outfits, once their pieces have had a rest.</p>${faves.map(f => `<article class="lay">${oldOutfit({ ...f, sub: times(f) }, 'fave:' + f.id, true)}</article>`).join('')}` : '<p class="note">No favorites yet. Tap the star on any outfit, and it will come up more often in your ideas.</p>') : show.length ? show.map(dayCard).join('') + (days.length > show.length ? '<div><button class="btn" data-a="hist-more">Show earlier days</button></div>' : '') : '<p class="note">Nothing here yet. Each day’s outfit, and the other options you had, will be kept here.</p>'}</div></section>`;
+  return `<section class="band tight"><div class="in"><div><a class="back" href="#today">Back to Today</a></div><h1>Past outfits</h1>
+  ${show.length ? show.map(dayCard).join('') + (days.length > show.length ? '<div><button class="btn" data-a="hist-more">Show earlier days</button></div>' : '') : '<p class="note">Nothing here yet. Each day’s outfit, and the other options you had, will be kept here.</p>'}</div></section>`;
 }
 function vToday() {
   const d = S.date, chosen = S.days[d], sug = ideasFor(d), w = wxFor(d), key = 'suggest-' + d, on = chosen?.items?.some(has), trip = Object.values(S.trips).find(t => d >= t.start && d <= t.end && t.days?.some(x => x.date === d && x.items?.some(has))), tripDay = trip?.days.find(x => x.date === d);
   const strip = `<div class="days" role="group" aria-label="Choose a day">${histBtn()}${range(today(), addDays(today(), 6)).map(x => `<button data-a="day" data-id="${x}" id="d-${x}" aria-pressed="${x === d}" class="${S.days[x]?.items?.some(has) ? 'set' : ''}" aria-label="${fmt(x)}${S.days[x] ? ', outfit chosen' : ''}">${fmt(x, { weekday: 'short' })}<b>${day(x).getDate()}</b><i></i></button>`).join('')}</div>`;
   const title = d === today() ? 'Today' : d === addDays(today(), 1) ? 'Tomorrow' : fmt(d, { weekday: 'long' });
   const wx = busyHtml('wx') || `<button class="wx" data-a="wx-edit" aria-label="Edit weather">${w ? `<b>${w.hi}° / ${w.lo}°</b> ${esc(w.sky || '')}${w.rain ? `${w.sky ? ', ' : ''}${w.rain}% rain` : ''}${tripOn(d) && !w.manual ? ` in ${esc(tripOn(d).dest)}` : ''}` : placeFor(d) ? `<u>Get the weather</u>` : '<u>Set your city for weather</u>'}</button>`;
-  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div class="ohead"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div>${starBtn(chosen, 'day')}</div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
+  const pick = on ? `<section class="lay" aria-label="Chosen outfit"><div class="ohead"><div><h2>${esc(chosen.name || 'Your outfit')}</h2>${chosen.why ? `<p>${esc(chosen.why)}</p>` : ''}</div></div>${lay(chosen.items, 'swap-day')}<div class="row">${meBtn(chosen.items, 'day', 'on-sky')}<button class="btn on-sky" data-a="edit-day">Change</button><button class="btn on-sky" data-a="clear-day">Clear</button></div></section>` : '';
   const fromTrip = !on && tripDay ? `<section class="lay"><div><h2>From your ${esc(trip.dest)} trip</h2><p>${esc(tripDay.plan)}</p></div>${lay(tripDay.items, 'none')}<div class="row"><button class="btn go" data-a="use-trip" data-id="${trip.id}">Wear this</button>${meBtn(tripDay.items, `trip:${trip.id}:${trip.days.indexOf(tripDay)}`, 'on-sky')}</div></section>` : '';
-  const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div class="ohead"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div>${starBtn(o, 'idea:' + sugKey(o))}</div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
+  const cards = sug.length ? `${on ? '<h2>Other ideas</h2>' : ''}<div class="sugs" tabindex="0" role="group" aria-label="Outfit ideas">${sug.map(o => { const bad = pieces(o.items).filter(off); return `<article class="lay"><div class="ohead"><div><h3>${esc(o.name)}</h3><p>${esc(o.why)}</p></div></div>${lay(o.items, 'swap-sug', `data-n="${esc(sugKey(o))}"`)}<div class="acts">${bad.length ? `<p><b>Swap ${bad.map(i => esc(label(i))).join(' and ')} first.</b></p>` : `<button class="btn go" data-a="wear" data-id="${esc(sugKey(o))}">Wear this</button>`}${meBtn(o.items, 'idea:' + sugKey(o), 'on-sky')}</div></article>`; }).join('')}</div>` : '';
   const ask = `<section class="panel"><h2>${on || sug.length ? 'Want something else?' : 'What’s the plan?'}</h2><div class="chips">${OCC.map(o => `<button class="chip" data-a="occ" data-id="${o}" aria-pressed="${o === S.occ}">${o}</button>`).join('')}</div><label for="planText">Anything else about the day<input id="planText" value="${esc(S.plan)}" placeholder="${S.occ === LAZY ? 'Movies, cooking, a quick coffee run' : 'Lots of walking, drinks outside'}" autocomplete="off" enterkeyhint="done"></label>${busyHtml(key) || `<div class="row">${sample ? `<button class="btn go" data-a="suggest">${sug.length ? 'Suggest three more' : 'Suggest outfits'}</button>` : ''}<button class="btn alt" data-a="edit-day">Pick it myself</button></div>`}${errHtml(key)}<div><button class="link" data-a="style">Sizes and style notes</button></div></section>`;
   return `<section class="band tight"><div class="in">${strip}<div class="row between title"><h1>${title}</h1>${wx}</div>${errHtml('wx')}${pick}${fromTrip}${cards}${ask}</div></section>`;
 }
@@ -494,9 +492,10 @@ const fits = (i, skip) => {
   const f = S.f, q = norm(S.q);
   return (skip === 'st' || (S.st === 'all' ? i.state !== 'wish' || !!q : S.st === stateOf(i))) && (skip === 'cat' || S.cat === 'all' || i.cat === S.cat)
     && (!f.warm.length || f.warm.includes(+i.warmth)) && (!f.dress.length || f.dress.includes(+i.dressiness)) && (!f.color.length || famsOf(i).some(x => f.color.includes(x)))
+    && (!f.fave?.length || !!i.fave)
     && (!q || q.split(' ').every(w => (' ' + searchText(i)).includes(' ' + w)));
 };
-const clearFilters = () => Object.assign(S, { st: 'all', cat: 'all', q: '', f: { warm: [], dress: [], color: [] } });
+const clearFilters = () => Object.assign(S, { st: 'all', cat: 'all', q: '', f: { warm: [], dress: [], color: [], fave: [] } });
 // Closet holds what can be worn or is on its way. The Shopping list tab holds what to buy, whether new or to replace something.
 function goShop() { clearFilters(); if (S.view === 'shopping') render(); else location.hash = 'shopping'; }
 const reveal = (i, stay) => { if (i.state === 'wish') { if (!stay && S.view === 'closet') goShop(); } else if (S.view === 'shopping') { if (!stay) location.hash = 'closet'; } else if (!fits(i)) clearFilters(); };
@@ -507,7 +506,7 @@ const short = d => fmt(d, { month: 'short', day: 'numeric' });
 const sizeText = i => !i.size ? '' : i.size === 'One size' ? i.size : 'Size ' + i.size;
 function tile(i, act, st, pressed) { // size on the left, how many on the right. Notes stay on the piece's own page.
   const wore = st?.[i.id], many = i.qty > 1 ? i.qty + '×' : '', more = i.state === 'wish' ? [i.price && money(i.price), i.notes].filter(Boolean).join(', ') : i.state === 'order' && i.due ? `Due ${short(i.due)}` : S.sort === 'least' && !act.startsWith('pick') && !off(i) ? (wore ? `Worn ${short(wore.last)}` : 'Not worn yet') : '', line = [sizeText(i), i.qty > 1 && 'quantity ' + i.qty, more].filter(Boolean).join(', ');
-  return `<button class="tile ${off(i) && i.state !== 'wish' ? 'off' : ''}" data-a="${act}" data-id="${i.id}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} aria-label="${esc(label(i))}${off(i) ? ', ' + STAG[i.state] : ''}${line ? ', ' + esc(line) : ''}"><span class="frame">${pic(i)}${drawing === i.id ? '<span class="tag">Drawing…</span>' : off(i) && !(S.st === i.state && act === 'item') ? `<span class="tag">${STAG[i.state]}</span>` : ''}</span><span class="nm">${esc(label(i))}</span>${i.size || many ? `<small class="sq"><span>${esc(sizeText(i))}</span>${many ? `<b>${many}</b>` : ''}</small>` : ''}${more ? `<small>${esc(more)}</small>` : ''}</button>`;
+  return `<button class="tile ${off(i) && i.state !== 'wish' ? 'off' : ''}" data-a="${act}" data-id="${i.id}" ${pressed === undefined ? '' : `aria-pressed="${pressed}"`} aria-label="${esc(label(i))}${i.fave ? ', favorite' : ''}${off(i) ? ', ' + STAG[i.state] : ''}${line ? ', ' + esc(line) : ''}"><span class="frame">${pic(i)}${faveMark(i)}${drawing === i.id ? '<span class="tag">Drawing…</span>' : off(i) && !(S.st === i.state && act === 'item') ? `<span class="tag">${STAG[i.state]}</span>` : ''}</span><span class="nm">${esc(label(i))}</span>${i.size || many ? `<small class="sq"><span>${esc(sizeText(i))}</span>${many ? `<b>${many}</b>` : ''}</small>` : ''}${more ? `<small>${esc(more)}</small>` : ''}</button>`;
 }
 const WAND = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20 14 10M12 8l4 4"/><path d="M18 2v4M16 4h4M20 13v3M18.500 14.500h3M8 3v3M6.500 4.500h3"/></svg>';
 const coming = id => all().find(i => i.replaces === id && i.state === 'order'); // the replacement bought for a piece
@@ -582,7 +581,7 @@ function vShop() {
 }
 function closetGrid() {
   const st = wearStats(S.days, today()), l = closetSort(all().filter(i => fits(i)), st), T = g => `<div class="tiles">${g.map(i => tile(i, 'item', st)).join('')}</div>`;
-  if (!l.length) return `<p class="note">${S.q || S.cat !== 'all' || S.f.warm.length + S.f.dress.length + S.f.color.length ? 'Nothing matches. <button class="link" data-a="f-clear">Clear filters</button>' : 'Nothing here yet.'}</p>`;
+  if (!l.length) return `<p class="note">${S.q || S.cat !== 'all' || S.f.warm.length + S.f.dress.length + S.f.color.length + (S.f.fave || []).length ? 'Nothing matches. <button class="link" data-a="f-clear">Clear filters</button>' : 'Nothing here yet.'}</p>`;
   const groups = g => S.sort !== 'type' ? T(g) : Object.keys(CATS).map(c => { const x = g.filter(i => i.cat === c); return x.length ? `<section class="grp"><h2>${CATS[c]} <span class="dim">${x.length}</span></h2>${T(x)}</section>` : ''; }).join('');
   if (S.st !== 'all' || S.q) return groups(l);
   const on = l.filter(i => !off(i)), no = l.filter(off);
@@ -590,7 +589,7 @@ function closetGrid() {
 }
 const SLIDERS = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg>';
 function findBar() { // type, search and filter, with a chip for each filter that is on
-  const act = [...(['ready', 'order'].includes(S.st) ? [['st', S.st, STATE[S.st]]] : []), ...S.f.warm.map(v => ['warm', v, WARM[v]]), ...S.f.dress.map(v => ['dress', v, DRESS[v]]), ...S.f.color.map(v => ['color', v, FAMS[v][0]])];
+  const act = [...(['ready', 'order'].includes(S.st) ? [['st', S.st, STATE[S.st]]] : []), ...(S.f.fave || []).map(v => ['fave', v, 'Favorites']), ...S.f.warm.map(v => ['warm', v, WARM[v]]), ...S.f.dress.map(v => ['dress', v, DRESS[v]]), ...S.f.color.map(v => ['color', v, FAMS[v][0]])];
   return { bar: `<div class="stick"><div class="in"><div class="find"><button data-a="types" aria-haspopup="dialog" aria-label="Type: ${S.cat === 'all' ? 'all' : CATSHORT[S.cat]}">${S.cat === 'all' ? 'All types' : CATSHORT[S.cat]}</button><input id="q" type="search" value="${esc(S.q)}" placeholder="Search" aria-label="Search your clothes" enterkeyhint="search" autocomplete="off"><button data-a="filters" aria-haspopup="dialog" aria-label="Filter and sort${act.length ? `, ${act.length} on` : ''}">${SLIDERS}${act.length ? `<b>${act.length}</b>` : ''}</button></div></div></div>`,
     chips: act.length ? `<div class="chips">${act.map(([k, v, t]) => `<button class="chip sm" data-a="f-off" data-id="${k}:${v}" aria-label="Remove filter ${t}">${t} ×</button>`).join('')}</div>` : '' };
 }
@@ -698,15 +697,15 @@ const DUET = `List every piece of clothing, shoes, bags and accessories you've s
 name | category | color | warmth (light/medium/warm) | dressiness (casual/smart/dressy) | owned or want to buy | notes
 Then add my sizes, style preferences, and anything I said I dislike.`;
 const opt = (o, v) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${t}</option>`).join('');
-const outfitAt = w => { const [k, a, ...b] = w.split(':'), key = w.slice(5); return k === 'day' ? S.days[S.date] : k === 'fave' ? S.faves[a] : k === 'past' ? (({ worn, others }) => [worn, ...others].find(o => o && outfitKey(o.items) === b[0]))(dayPast(a)) : k === 'idea' ? ideasFor(S.date).find(o => sugKey(o) === key) : (d => d && { ...d, name: fmt(d.date) })(S.trips[a]?.days?.[+b[0]]); };
-const headD = t => `<div class="dhead"><h2 id="dlgTitle">${esc(t)}</h2><button class="x" type="button" data-a="close" aria-label="Close">×</button></div>`;
+const outfitAt = w => { const [k, a, ...b] = w.split(':'), key = w.slice(5); return k === 'day' ? S.days[S.date] : k === 'past' ? (({ worn, others }) => [worn, ...others].find(o => o && outfitKey(o.items) === b[0]))(dayPast(a)) : k === 'idea' ? ideasFor(S.date).find(o => sugKey(o) === key) : (d => d && { ...d, name: fmt(d.date) })(S.trips[a]?.days?.[+b[0]]); };
+const headD = (t, more = '') => `<div class="dhead"><h2 id="dlgTitle">${esc(t)}</h2>${more}<button class="x" type="button" data-a="close" aria-label="Close">×</button></div>`;
 const DLG = {
   add: () => headD('Add clothes') + `<div class="box"><button class="btn go" data-a="camera">Take a picture</button><p class="dim">Lay the piece flat or hang it up. Claude names it and draws it for your closet. Your picture is kept on the piece’s own page.</p><button class="btn" data-a="photos">Choose photos you have</button><button class="btn" data-a="new-item">Type one in</button><button class="btn" data-a="paste">Paste a list</button></div>`,
   types: () => {
     const l = closetSort(all().filter(i => fits(i, 'cat')), wearStats(S.days, today())), k = Object.keys(CATS).map(c => [c, l.filter(i => i.cat === c)]).filter(([c, x]) => x.length || c === S.cat);
     return headD('Type of clothes') + `<div class="box"><button class="btn ${S.cat === 'all' ? 'on' : ''}" data-a="cat" data-id="all" aria-pressed="${S.cat === 'all'}">All types <span class="dim">${l.length}</span></button><div class="types">${k.map(([c, x]) => `<button data-a="cat" data-id="${c}" aria-pressed="${S.cat === c}">${x.length ? pic(x.find(i => !off(i) && !/short/i.test(i.name)) || x.find(i => !off(i)) || x[0]) : '<span class="pic"></span>'}<b>${CATSHORT[c]}</b><span class="dim">${x.length}</span></button>`).join('')}</div></div>`;
   },
-  filters: () => { const c = (k, v, t, sw) => `<button type="button" class="chip" data-a="f-tog" data-id="${k}:${v}" aria-pressed="${S.f[k].includes(k === 'color' ? v : +v)}">${sw ? `<i class="sw" style="background:${sw}"></i>` : ''}${t}</button>`; return headD('Filter and sort') + `<div class="box"><div class="lab">Show<div class="chips">${[['all', 'Everything'], ['ready', STATE.ready], ['order', STATE.order]].filter(([k]) => k === 'all' || k === S.st || all().some(i => stateOf(i) === k)).map(([k, t]) => `<button type="button" class="chip" data-a="f-st" data-id="${k}" aria-pressed="${S.st === k}">${t}</button>`).join('')}</div></div><div class="lab">Warmth<div class="chips">${Object.entries(WARM).map(([v, t]) => c('warm', v, t)).join('')}</div></div><div class="lab">Dressiness<div class="chips">${Object.entries(DRESS).map(([v, t]) => c('dress', v, t)).join('')}</div></div><div class="lab">Color<div class="chips">${Object.entries(FAMS).filter(([v]) => all().some(i => famsOf(i).includes(v))).map(([v, [t, x]]) => c('color', v, t, x)).join('')}</div></div><label for="sort">Sort<select id="sort">${opt({ type: 'By type', least: 'Least recently worn', new: 'Newest first' }, S.sort)}</select></label><div class="dfoot"><button class="btn go" data-a="close">Show ${all().filter(i => fits(i)).length}</button><button class="btn" data-a="f-clear">Clear</button></div></div>`; },
+  filters: () => { const c = (k, v, t, sw) => `<button type="button" class="chip" data-a="f-tog" data-id="${k}:${v}" aria-pressed="${(S.f[k] || []).includes(k === 'color' ? v : +v)}">${sw ? `<i class="sw" style="background:${sw}"></i>` : ''}${t}</button>`; return headD('Filter and sort') + `<div class="box"><div class="lab">Show<div class="chips">${[['all', 'Everything'], ['ready', STATE.ready], ['order', STATE.order]].filter(([k]) => k === 'all' || k === S.st || all().some(i => stateOf(i) === k)).map(([k, t]) => `<button type="button" class="chip" data-a="f-st" data-id="${k}" aria-pressed="${S.st === k}">${t}</button>`).join('')}${all().some(i => i.fave && i.state !== 'wish') ? c('fave', 1, 'Favorites') : ''}</div></div><div class="lab">Warmth<div class="chips">${Object.entries(WARM).map(([v, t]) => c('warm', v, t)).join('')}</div></div><div class="lab">Dressiness<div class="chips">${Object.entries(DRESS).map(([v, t]) => c('dress', v, t)).join('')}</div></div><div class="lab">Color<div class="chips">${Object.entries(FAMS).filter(([v]) => all().some(i => famsOf(i).includes(v))).map(([v, [t, x]]) => c('color', v, t, x)).join('')}</div></div><label for="sort">Sort<select id="sort">${opt({ type: 'By type', least: 'Least recently worn', new: 'Newest first' }, S.sort)}</select></label><div class="dfoot"><button class="btn go" data-a="close">Show ${all().filter(i => fits(i)).length}</button><button class="btn" data-a="f-clear">Clear</button></div></div>`; },
   wish() {
     const p = S.dlg.pic;
     return headD('Add something new') + `<form data-f="wish" novalidate><p>Describe it, add a picture, or do both. Claude finds similar pieces to buy.</p><label for="nText">What are you looking for?<textarea id="nText" rows="4" maxlength="600" placeholder="Olive waxed jacket with a corduroy collar, under $300"></textarea></label>
@@ -729,7 +728,7 @@ const DLG = {
   item({ id }) {
     const i = S.items[id] || { cat: S.cat !== 'all' ? S.cat : 'top', warmth: 2, dressiness: 1, state: S.view === 'shopping' ? 'wish' : S.st === 'all' ? 'ready' : S.st, pattern: 'solid', color: '#3a68b5' }, st = id && wearStats(S.days, today())[id], s = stateOf(i), ph = id ? i.photo : S.dlg.photo;
     const quick = !id || s === 'ready' ? '' : `<div class="row quick">${{ order: '<button type="button" class="btn go" data-a="quick" data-id="ready">It arrived</button>', wish: '<button type="button" class="btn go" data-a="quick" data-id="ready">I bought it</button><button type="button" class="btn" data-a="quick" data-id="order">It’s on order</button>' }[s]}</div>`;
-    return headD(id ? label(i) : 'Add a piece') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div><div id="drawMsg">${id ? drawMsg(i) : ''}</div>${quick}
+    return headD(id ? label(i) : 'Add a piece', id && s !== 'wish' ? starBtn(i) : '') + `<form data-f="item" novalidate><div class="looks"><div class="hero" id="prev">${pic(i)}</div>${ph ? `<button type="button" class="real" data-a="photo-big" aria-expanded="false" aria-label="Your photo. Tap to see it larger"><img src="/_blob/${esc(ph)}" alt=""></button>` : ''}</div><div id="drawMsg">${id ? drawMsg(i) : ''}</div>${quick}
     <label for="iName">Name<input id="iName" required maxlength="80" value="${esc(i.name || '')}" placeholder="Navy linen shirt" autocomplete="off"></label>
     <div class="g2"><label for="iCat">Type<select id="iCat">${opt(CATS, i.cat)}</select></label><label for="iState">Status<select id="iState">${opt(id && s !== 'wish' ? Object.fromEntries(Object.entries(STATE).filter(([k]) => k !== 'wish')) : STATE, s)}</select></label></div>
     <div class="g2"><div class="szs" id="sizeRow" data-kind="${sizeKind(i)}">${sizeMenu('iSize', i, i.size || '')}</div><label for="iQty">Quantity<select id="iQty">${[...new Set([...steps(1, 12), String(i.qty || 1)])].map(n => `<option ${+n === (i.qty || 1) ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
@@ -897,8 +896,8 @@ const A = {
   opinion: () => canSave() && openDlg('opinion'), 'op-camera': () => $('opCamera').click(), 'op-photo': () => $('opPhoto').click(), 'op-ask': () => getOpinion(), 'op-new': () => { S.dlg.fresh = true; drawDlg(); dlg.scrollTop = 0; }, 'op-back': () => { S.dlg.fresh = false; drawDlg(); dlg.scrollTop = 0; }, 'op-me': n => { S.op.me = S.op.me === +n ? -1 : +n; drawDlg(); }, 'op-keep': () => canSave() && keepOpinion(),
   'wish-new': () => canSave() && openDlg('wish'), 'wish-pic': () => $('wishPhoto').click(), 'wish-nopic': () => { S.dlg.pic = null; drawDlg(); }, photos: () => canSave() && $('photoInput').click(), camera: () => canSave() && $('cameraInput').click(), paste: () => canSave() && openDlg('paste'), 'new-item': () => canSave() && openDlg('item'), item: id => openDlg('item', { id }),
   cat: id => { S.cat = id; if (S.dlg) closeDlg(); toGrid(); }, types: () => openDlg('types'), 'f-st': id => { S.st = id; drawDlg(); render(); }, fold: () => { S.open = !S.open; render(); }, filters: () => openDlg('filters'),
-  'f-tog': id => { const [k, v] = id.split(':'), x = k === 'color' ? v : +v, l = S.f[k]; S.f = { ...S.f, [k]: l.includes(x) ? l.filter(y => y !== x) : [...l, x] }; drawDlg(); render(); },
-  'f-off': id => { const [k, v] = id.split(':'); if (k === 'st') S.st = 'all'; else S.f = { ...S.f, [k]: S.f[k].filter(y => String(y) !== v) }; render(); }, 'f-clear': () => { S.st = 'all'; S.f = { warm: [], dress: [], color: [] }; S.q = ''; S.cat = 'all'; S.sort = 'type'; if (S.dlg) closeDlg(); lastHtml = ''; if ($('q')) $('q').value = ''; render(); },
+  'f-tog': id => { const [k, v] = id.split(':'), x = k === 'color' ? v : +v, l = S.f[k] || []; S.f = { ...S.f, [k]: l.includes(x) ? l.filter(y => y !== x) : [...l, x] }; drawDlg(); render(); },
+  'f-off': id => { const [k, v] = id.split(':'); if (k === 'st') S.st = 'all'; else S.f = { ...S.f, [k]: S.f[k].filter(y => String(y) !== v) }; render(); }, 'f-clear': () => { S.st = 'all'; S.f = { warm: [], dress: [], color: [], fave: [] }; S.q = ''; S.cat = 'all'; S.sort = 'type'; if (S.dlg) closeDlg(); lastHtml = ''; if ($('q')) $('q').value = ''; render(); },
   quick: to => {
     if (!canSave()) return; const id = S.dlg.arg.id, i = S.items[id], v = itemVals(); if (!v) return;
     const d = { ...v, name: v.name || i.name, state: to, due: '', notes: arrived(v.notes, stateOf(i)) }, old = Object.fromEntries(Object.keys(d).map(k => [k, i[k] ?? (k === 'price' ? null : k === 'state' ? 'ready' : k === 'qty' ? 1 : '')]));
@@ -930,15 +929,15 @@ const A = {
     }
     const kind = E.want ? 'items' : 'shop', e = bare(S[kind][id]);
     const same = k === 'same', color = f.color || (same ? i.color : colorHex('', f.colorName || f.name)), size = sizeOf(E);
-    const d = { name: clip(same ? i.name : f.name, 80), cat: i.cat, warmth: i.warmth, dressiness: i.dressiness, colorName: same ? i.colorName || '' : f.colorName, color: same ? i.color : color, color2: same ? i.color2 || '' : '', pattern: same ? i.pattern || 'solid' : 'solid', ...(same && i.art ? { art: i.art } : {}), ...(same && i.draw ? { draw: i.draw } : {}), state: 'order', due: '', notes: '', ...(size ? { size } : {}), price: f.price, link: f.link, ...(E.want ? {} : { replaces: id }), at: Date.now() };
+    const d = { name: clip(same ? i.name : f.name, 80), cat: i.cat, warmth: i.warmth, dressiness: i.dressiness, colorName: same ? i.colorName || '' : f.colorName, color: same ? i.color : color, color2: same ? i.color2 || '' : '', pattern: same ? i.pattern || 'solid' : 'solid', ...(same && i.art ? { art: i.art } : {}), ...(same && i.draw ? { draw: i.draw } : {}), ...(same && i.fave ? { fave: true } : {}), state: 'order', due: '', notes: '', ...(size ? { size } : {}), price: f.price, link: f.link, ...(E.want ? {} : { replaces: id }), at: Date.now() };
     const undo = await toBin(kind, id); if (!undo) return; put('items', nid, d); toast(`${label(d)} moved to On order.`, () => { del('items', nid); undo(); });
   },
   'q-stop': () => { S.queue.stop = true; S.queue.ctl?.abort(); }, 'q-go': () => runQueue(), 'q-close': () => { S.queue = null; drawQueue(); },
-  hist: () => { S.histN = 14; location.hash = 'past'; }, 'hist-tab': id => { S.hist = id; page.scrollTo(0, 0); render(); }, 'hist-open': id => { S.histOpen[id] = !S.histOpen[id]; render(); }, 'hist-more': () => { S.histN += 14; render(); },
+  hist: () => { S.histN = 14; location.hash = 'past'; }, 'hist-open': id => { S.histOpen[id] = !S.histOpen[id]; render(); }, 'hist-more': () => { S.histN += 14; render(); },
   again: id => { if (!canSave()) return; const o = outfitAt(id); if (!o || !o.items.every(has)) return; S.date = today(); location.hash = 'today'; chooseOutfit(S.date, { items: o.items, name: o.name, why: '' }); },
-  star: id => { // a second tap takes it off again, with an undo in case that was a slip
-    if (!canSave()) return; const o = outfitAt(id); if (!o?.items?.length) return; const k = outfitKey(o.items), old = S.faves[k]; if (old) { del('faves', k); return toast('No longer a favorite.', () => put('faves', k, bare(old))); }
-    const when = id.startsWith('past:') ? id.split(':')[1] : S.date; put('faves', k, { items: o.items, name: o.name || `Outfit from ${short(when)}`, why: o.why || '', at: Date.now(), seen: 0 }); toast('Added to favorites. It will come up more often.');
+  star: id => { // saved at once, so anything typed on the page stays as it is
+    const i = S.items[id]; if (!i || !canSave()) return; const on = !i.fave, set = v => { patch('items', id, { fave: v }); if (S.dlg?.arg?.id === id) $('iStar')?.setAttribute('aria-pressed', v); };
+    set(on); toast(on ? 'Added to favorites. It will come up more often.' : 'No longer a favorite.', () => set(!on));
   },
   'see-me': id => openDlg('me', { where: id }), 'look-open': () => { S.lookOpen = !S.lookOpen; drawDlg(); }, look: id => { if (!canSave()) return; const [k, v] = id.split(':'); savePrefs({ look: { ...S.prefs.main?.look, [k]: v } }); drawDlg(); },
   duet: (id, b) => openDlg('duet', { id, n: b.dataset.n }), 'duet-go': () => { copy($('duetText').value, 'Copied. Paste it into Duet.'); }, 'duet-copy': () => copy($('duetText').value, 'Copied. Paste it into Duet.'),

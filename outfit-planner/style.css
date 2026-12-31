@@ -137,3 +137,4 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weig
 .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}.duo .btn{display:grid;justify-items:center;align-content:center;gap:4px;padding:12px 8px;min-height:80px;line-height:1.2}
 .acts2{display:flex;gap:8px;flex:none}.btn.icon{width:48px;padding:0;display:grid;place-items:center}
 .szs{display:contents}.tile .sq{display:flex;justify-content:space-between;gap:6px}.tile .sq b{font-weight:600}.sfoot{flex-wrap:wrap}.sfoot select{flex:1;min-width:0;width:0;min-height:44px}
+.dhead .star{margin:-4px -4px -4px auto}.fmark{position:absolute;top:6px;right:6px;display:block;line-height:0}.fmark svg{width:22px;height:22px;fill:#f2b21c;stroke:#6d4a00}.piece{position:relative}.piece.mini .fmark{top:2px;left:38px;right:auto}.piece.mini .fmark svg{width:18px;height:18px}
